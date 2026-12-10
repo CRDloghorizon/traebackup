@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "HIXL AIV 直驱 Engine — 物理视图",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "viewBox": [1330, 620]
+  },
+  "components": [
+    { "id": "host_a", "type": "backend", "label": "节点 A · Host CPU", "sublabel": "CANN ≥ 7.0 · hixl so", "pos": [40, 120], "size": [210, 90] },
+    { "id": "npu_a", "type": "external", "label": "节点 A · NPU 0", "sublabel": "AIV 阵列 · AICPU · UDMA", "pos": [40, 300], "size": [210, 100] },
+    { "id": "slab_a", "type": "database", "label": "NPU 0 · HBM slab", "sublabel": "WQ · CQ · IPC 窗口", "pos": [40, 490], "size": [210, 100] },
+    { "id": "npu_a2", "type": "external", "label": "节点 A · NPU 1", "sublabel": "IPC 直访对端", "pos": [320, 490], "size": [210, 100] },
+
+    { "id": "ub_net", "type": "cloud", "label": "UB / RoCE 网络", "sublabel": "200G · 跨节点", "pos": [640, 300], "size": [210, 100] },
+
+    { "id": "host_b", "type": "backend", "label": "节点 B · Host CPU", "sublabel": "CANN · hixl so", "pos": [1080, 120], "size": [210, 90] },
+    { "id": "npu_b", "type": "external", "label": "节点 B · NPU", "sublabel": "AIV 阵列 · UDMA", "pos": [1080, 300], "size": [210, 100] },
+    { "id": "slab_b", "type": "database", "label": "NPU B · HBM slab", "sublabel": "远端内存 · token", "pos": [1080, 490], "size": [210, 100] },
+    { "id": "ipc_bus", "type": "messagebus", "label": "节点内 UB 总线", "sublabel": "跨卡 IPC · 零拷贝", "pos": [320, 300], "size": [210, 90] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "训练节点 A（单机多卡）", "wraps": ["host_a", "npu_a", "slab_a", "npu_a2", "ipc_bus"] },
+    { "kind": "region", "label": "训练节点 B", "wraps": ["host_b", "npu_b", "slab_b"] }
+  ],
+  "connections": [
+    { "id": "c_drv_a", "from": "host_a", "to": "npu_a", "label": "驱动 · mmap", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "c_hbm_a", "from": "npu_a", "to": "slab_a", "label": "内嵌 HBM", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "c_ipc_a", "from": "slab_a", "to": "npu_a2", "label": "IPC 直访", "fromSide": "right", "toSide": "left" },
+    { "id": "c_ipc_bus", "from": "npu_a", "to": "ipc_bus", "label": "UB 总线", "fromSide": "right", "toSide": "left" },
+    { "id": "c_net_a", "from": "ipc_bus", "to": "ub_net", "label": "UDMA 网口", "fromSide": "right", "toSide": "left", "labelAt": [554, 296] },
+    { "id": "c_net_b", "from": "ub_net", "to": "npu_b", "label": "单边写 · token", "fromSide": "right", "toSide": "left", "variant": "emphasis" },
+    { "id": "c_hbm_b", "from": "npu_b", "to": "slab_b", "label": "内嵌 HBM", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "c_drv_b", "from": "host_b", "to": "npu_b", "label": "驱动", "fromSide": "bottom", "toSide": "top", "labelDy": 24 }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "硬件资源（Atlas 950）",
+      "items": [
+        "每卡 AIV 阵列 + AICPU + UDMA",
+        "HBM slab：WQ / CQ / IPC 窗口",
+        "UDMA 独立 SQ/CQ，dbAddr MMIO"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "网络拓扑",
+      "items": [
+        "跨节点 UB/RoCE 200G 单边写",
+        "寻址 token + rmtEid + tpn",
+        "节点内 UB 总线 IPC 零拷贝"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "部署与资源隔离",
+      "items": [
+        "CANN ≥ 7.0 + DevUB jetty 驱动",
+        "RoCE 无损网：MTU / PFC 规范",
+        "IPC 经 MemStore 注册鉴权"
+      ]
+    }
+  ]
+}

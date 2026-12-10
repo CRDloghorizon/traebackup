@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "HIXL AIV 直驱 Engine — 场景视图",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "viewBox": [1080, 695],
+    "column_fit": "spread"
+  },
+  "participants": [
+    { "id": "host_app", "type": "external", "label": "用户 Host 代码", "sublabel": "训练脚本" },
+    { "id": "hixl", "type": "backend", "label": "hixl Host API", "sublabel": "控制面" },
+    { "id": "hcomm", "type": "backend", "label": "hcomm 资源层", "sublabel": "channel · slab" },
+    { "id": "kernel", "type": "frontend", "label": "用户 AIV Kernel", "sublabel": "Ascend C 算子" },
+    { "id": "devapi", "type": "backend", "label": "Device API", "sublabel": "hixl_dev_api.h / hixl_dev_simt.h" },
+    { "id": "peer", "type": "cloud", "label": "对端 NPU", "sublabel": "URMA / IPC" }
+  ],
+  "segments": [
+    { "from": 148, "to": 370, "label": "控制面准备" },
+    { "from": 376, "to": 486, "label": "URMA 跨节点直驱" },
+    { "from": 498, "to": 630, "label": "UBMem 节点内直访" }
+  ],
+  "messages": [
+    { "from": "host_app", "to": "hixl", "y": 160, "label": "hixlInitialize", "variant": "emphasis" },
+    { "from": "host_app", "to": "hixl", "y": 188, "label": "hixlRegisterMem(URMA + IPC)" },
+    { "from": "hixl", "to": "hcomm", "y": 216, "label": "MemStore 校验 · VA 换算" },
+    { "from": "hcomm", "to": "hixl", "y": 244, "label": "memId · token", "variant": "return" },
+    { "from": "host_app", "to": "hixl", "y": 272, "label": "hixlConnect(jetty)" },
+    { "from": "hixl", "to": "hcomm", "y": 300, "label": "建链 · WQ/CQ 入 slab" },
+    { "from": "host_app", "to": "hixl", "y": 328, "label": "channel 指针随算子参数下发（内部）", "variant": "emphasis" },
+    { "from": "hixl", "to": "host_app", "y": 356, "label": "ChannelEntity 指针", "variant": "return" },
+    { "from": "host_app", "to": "kernel", "y": 388, "label": "启动算子 · 传 channel 指针", "variant": "emphasis" },
+    { "from": "kernel", "to": "devapi", "y": 416, "label": "hixlDevPut(ch, dst, src, len)", "variant": "emphasis" },
+    { "from": "devapi", "to": "peer", "y": 444, "label": "WQE + doorbell 单边写" },
+    { "from": "kernel", "to": "devapi", "y": 472, "label": "hixlDevDrain(ch)（阻塞排空）" },
+    { "from": "kernel", "to": "devapi", "y": 508, "label": "hixlDevGetPtr(remoteIdx)", "variant": "emphasis" },
+    { "from": "devapi", "to": "kernel", "y": 536, "label": "映射窗口 GM 指针", "variant": "return" },
+    { "from": "devapi", "to": "peer", "y": 564, "label": "直接 load/store", "variant": "dashed" },
+    { "from": "kernel", "to": "peer", "y": 592, "label": "直访轮询对端完成 flag" }
+  ],
+  "activations": [
+    { "participant": "hixl", "from": 154, "to": 362 },
+    { "participant": "hcomm", "from": 210, "to": 306 },
+    { "participant": "kernel", "from": 382, "to": 598 },
+    { "participant": "devapi", "from": 410, "to": 598 },
+    { "participant": "peer", "from": 438, "to": 598 }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "场景目标",
+      "items": [
+        "算子内直驱，零 host 介入",
+        "控制面复用，channel 指针下发"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "性能指标（目标）",
+      "items": [
+        "URMA 提交 ~1-2us",
+        "UBMem 直访近本地 GM 延迟"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "接口契约",
+      "items": [
+        "仅单边读写原语（对齐 nixl）",
+        "Dev* 返回 uint32_t 错误码",
+        "WQ 满 → BUSY，kernel 自旋"
+      ]
+    }
+  ]
+}

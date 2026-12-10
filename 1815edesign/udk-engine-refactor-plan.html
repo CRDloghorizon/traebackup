@@ -1,0 +1,1491 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light">
+<title>UDK-Engine 重构改造方案</title>
+<style>
+  :root{
+    --bg:#f5f7fa;
+    --bg2:#ffffff;
+    --ink:#171a21;
+    --muted:#5c6675;
+    --rule:#e2e7ef;
+    --accent:#1f5eff;
+    --accent2:#0e8f7c;
+    --warn:#b45309;
+    --danger:#c02a2a;
+    --ok:#0f7b3f;
+    --code-bg:#101725;
+    --code-ink:#dbe4f3;
+    --soft:#eef2f8;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    font-size:15.5px;
+    line-height:1.76;
+    -webkit-font-smoothing:antialiased;
+  }
+  .layout{
+    max-width:1280px;
+    margin:0 auto;
+    padding:34px 28px 90px;
+    display:grid;
+    grid-template-columns:250px minmax(0,1fr);
+    gap:44px;
+  }
+  .toc{
+    position:sticky;
+    top:24px;
+    align-self:start;
+    font-size:13px;
+    background:var(--bg2);
+    border:1px solid var(--rule);
+    border-radius:12px;
+    padding:16px 14px;
+    box-shadow:0 1px 3px rgba(16,24,40,.04);
+  }
+  .toc-title{
+    font-size:11.5px;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+    color:var(--muted);
+    margin:0 0 10px 10px;
+    font-weight:700;
+  }
+  .toc a{
+    display:block;
+    color:var(--muted);
+    text-decoration:none;
+    padding:4px 8px 4px 11px;
+    border-left:2px solid transparent;
+    border-radius:0 4px 4px 0;
+    transition:color .15s,border-color .15s,background .15s;
+  }
+  .toc a:hover{color:var(--accent);border-left-color:var(--accent);background:#f6f9ff;}
+  .toc a.sub{padding-left:24px;font-size:12.2px;}
+  main{min-width:0;}
+
+  .cover{
+    background:var(--bg2);
+    border:1px solid var(--rule);
+    border-radius:16px;
+    padding:34px 38px 30px;
+    box-shadow:0 2px 8px rgba(16,24,40,.05);
+    position:relative;
+    overflow:hidden;
+  }
+  .cover::before{
+    content:"";
+    position:absolute;
+    left:0;top:0;bottom:0;
+    width:5px;
+    background:linear-gradient(180deg,var(--accent),var(--accent2));
+  }
+  .eyebrow{
+    font-size:11.5px;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:var(--accent);
+    font-weight:700;
+    margin:0 0 10px;
+  }
+  h1{
+    font-size:32px;
+    line-height:1.3;
+    margin:0 0 10px;
+    letter-spacing:-.01em;
+  }
+  .subtitle{
+    font-size:16px;
+    color:var(--muted);
+    margin:0 0 20px;
+    max-width:820px;
+  }
+  .badges{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 18px;}
+  .badge{
+    font-size:12px;
+    padding:3px 10px;
+    border-radius:999px;
+    border:1px solid var(--rule);
+    background:#f8fafc;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+  .badge.keep{border-color:#bfe3cc;background:#effaf3;color:var(--ok);}
+  .badge.cut{border-color:#f3c9c9;background:#fef3f2;color:var(--danger);}
+  .badge.blue{border-color:#c7d8ff;background:#f1f6ff;color:var(--accent);}
+  .meta-row{
+    display:flex;flex-wrap:wrap;gap:22px;
+    padding-top:16px;border-top:1px solid var(--rule);
+    font-size:12.5px;color:var(--muted);
+  }
+  .meta-row b{color:var(--ink);font-weight:600;}
+
+  .stat-grid{
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+    gap:12px;
+    margin:18px 0 4px;
+  }
+  .stat{
+    background:var(--bg2);
+    border:1px solid var(--rule);
+    border-radius:10px;
+    padding:14px 16px;
+  }
+  .stat .num{
+    font-size:24px;
+    font-weight:700;
+    letter-spacing:-.02em;
+    color:var(--accent);
+    line-height:1.2;
+  }
+  .stat .num.cut{color:var(--danger);}
+  .stat .num.ok{color:var(--ok);}
+  .stat .lbl{font-size:12px;color:var(--muted);margin-top:3px;}
+
+  section{margin-top:46px;}
+  h2{
+    font-size:22px;
+    margin:0 0 16px;
+    padding-bottom:9px;
+    border-bottom:1px solid var(--rule);
+    display:flex;
+    align-items:baseline;
+    gap:10px;
+  }
+  h2 .no{
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+    font-size:13px;
+    color:var(--accent);
+    font-weight:700;
+    letter-spacing:.04em;
+  }
+  h3{
+    font-size:17px;
+    margin:26px 0 10px;
+    padding-left:9px;
+    border-left:3px solid var(--accent);
+    line-height:1.4;
+  }
+  h4{font-size:14.5px;margin:18px 0 8px;color:var(--ink);}
+  p{margin:10px 0;}
+  ul,ol{margin:10px 0 10px 22px;padding:0;}
+  li{margin:5px 0;}
+  strong{font-weight:650;}
+  mark.key{background:none;color:var(--accent);font-weight:650;}
+
+  code{
+    font-family:ui-monospace,SFMono-Regular,Consolas,"Cascadia Code",monospace;
+    font-size:.88em;
+    background:#eef1f6;
+    color:#24304a;
+    padding:1px 5px;
+    border-radius:4px;
+  }
+  pre{
+    margin:14px 0;
+    background:var(--code-bg);
+    color:var(--code-ink);
+    padding:16px 18px;
+    border-radius:10px;
+    overflow:auto;
+    font-size:12.7px;
+    line-height:1.68;
+    border:1px solid #1d2940;
+  }
+  pre code{background:none;color:inherit;padding:0;font-size:inherit;}
+  pre.tree{
+    background:#f8fafc;
+    color:#334155;
+    border:1px solid var(--rule);
+    font-size:12.6px;
+    line-height:1.7;
+  }
+  .c-keep{color:var(--ok);font-weight:600;}
+  .c-del{color:var(--danger);font-weight:600;}
+  .c-mod{color:var(--warn);font-weight:600;}
+  .c-dim{color:#8a94a6;}
+
+  .card{
+    background:var(--bg2);
+    border:1px solid var(--rule);
+    border-radius:12px;
+    padding:18px 20px;
+    margin:14px 0;
+    box-shadow:0 1px 2px rgba(16,24,40,.03);
+  }
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+  .callout{
+    border-left:4px solid var(--accent);
+    background:#f1f6ff;
+    padding:12px 16px;
+    border-radius:0 8px 8px 0;
+    margin:14px 0;
+    font-size:14.2px;
+  }
+  .callout.warn{border-left-color:var(--warn);background:#fff8ee;}
+  .callout.danger{border-left-color:var(--danger);background:#fef3f2;}
+  .callout.ok{border-left-color:var(--ok);background:#effaf3;}
+  .callout b{font-weight:650;}
+
+  .table-wrap{
+    overflow:auto;
+    max-height:640px;
+    border:1px solid var(--rule);
+    border-radius:10px;
+    margin:14px 0;
+    background:var(--bg2);
+  }
+  table{border-collapse:collapse;width:100%;font-size:13.4px;}
+  th{
+    text-align:left;
+    padding:9px 11px;
+    background:var(--soft);
+    border-bottom:1px solid var(--rule);
+    font-weight:650;
+    white-space:nowrap;
+    position:sticky;top:0;z-index:1;
+  }
+  td{
+    padding:8px 11px;
+    border-bottom:1px solid #eef1f6;
+    vertical-align:top;
+  }
+  tr:last-child td{border-bottom:none;}
+  td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.4px;}
+  .tag{
+    display:inline-block;
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+    font-size:11.2px;
+    padding:1px 6px;
+    border:1px solid var(--rule);
+    border-radius:4px;
+    background:#f6f8fb;
+    color:var(--muted);
+    white-space:nowrap;
+  }
+  .tag.ok{color:var(--ok);border-color:#bfe3cc;background:#effaf3;}
+  .tag.cut{color:var(--danger);border-color:#f3c9c9;background:#fef3f2;}
+  .tag.mod{color:var(--warn);border-color:#f2d5b3;background:#fff8ee;}
+  .tag.new{color:var(--accent);border-color:#c7d8ff;background:#f1f6ff;}
+
+  figure{
+    margin:20px 0;
+    background:var(--bg2);
+    border:1px solid var(--rule);
+    border-radius:12px;
+    padding:14px 14px 10px;
+    box-shadow:0 1px 3px rgba(16,24,40,.04);
+  }
+  figure svg{width:100%;height:auto;display:block;}
+  figcaption{
+    font-size:12.4px;
+    color:var(--muted);
+    text-align:center;
+    margin-top:10px;
+  }
+  .legend{
+    display:flex;flex-wrap:wrap;gap:16px;
+    font-size:12px;color:var(--muted);
+    margin-top:8px;justify-content:center;
+  }
+  .legend i{
+    display:inline-block;width:22px;height:0;
+    border-top:2px solid var(--muted);
+    vertical-align:middle;margin-right:5px;
+  }
+  .legend i.dash{border-top-style:dashed;}
+  .legend i.tri{border-top:2px solid var(--accent);}
+
+  .flow{
+    counter-reset:step;
+    margin:14px 0;
+  }
+  .flow-item{
+    position:relative;
+    padding:10px 14px 10px 46px;
+    border:1px solid var(--rule);
+    border-radius:10px;
+    background:var(--bg2);
+    margin:8px 0;
+    font-size:14px;
+  }
+  .flow-item::before{
+    counter-increment:step;
+    content:counter(step);
+    position:absolute;
+    left:12px;top:11px;
+    width:22px;height:22px;border-radius:50%;
+    background:#eaf0ff;color:var(--accent);
+    font-size:12px;font-weight:700;
+    display:flex;align-items:center;justify-content:center;
+  }
+  .flow-item b{font-weight:650;}
+
+  .pill-list{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;}
+  .pill{
+    font-size:12.5px;
+    padding:3px 10px;
+    border-radius:999px;
+    background:#f1f6ff;
+    color:var(--accent);
+    border:1px solid #d5e2ff;
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;
+  }
+  .pill.cut{background:#fef3f2;color:var(--danger);border-color:#f3c9c9;}
+
+  footer{
+    margin-top:60px;
+    padding-top:18px;
+    border-top:1px solid var(--rule);
+    font-size:12.5px;
+    color:var(--muted);
+  }
+
+  @media (max-width:980px){
+    .layout{grid-template-columns:1fr;gap:22px;padding:20px 16px 70px;}
+    .toc{position:static;order:-1;}
+    .toc a.sub{display:none;}
+    .stat-grid{grid-template-columns:repeat(2,1fr);}
+    .grid2{grid-template-columns:1fr;}
+    .cover{padding:24px 20px;}
+    h1{font-size:26px;}
+  }
+  @media print{
+    body{background:#fff;font-size:12px;}
+    .layout{display:block;max-width:none;padding:0;}
+    .toc{display:none;}
+    .cover,figure,.card{box-shadow:none;}
+    section{page-break-inside:avoid;}
+    pre{white-space:pre-wrap;}
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+
+  <aside class="toc">
+    <p class="toc-title">目录</p>
+    <a href="#s1">01 目标与边界</a>
+    <a href="#s2">02 现状盘点与裁剪结论</a>
+    <a href="#s3">03 目标代码结构</a>
+    <a href="#s4">04 保留的 API</a>
+    <a href="#s5">05 代码调用层次</a>
+    <a href="#s6">06 类图</a>
+    <a href="#s7">07 关键改造点</a>
+    <a href="#s8">08 分阶段实施计划</a>
+    <a href="#s9">09 验证矩阵与风险</a>
+    <a href="#s10">10 附录：文件级裁剪清单</a>
+  </aside>
+
+  <main>
+
+    <header class="cover">
+      <p class="eyebrow">技术方案 · UDK-Engine</p>
+      <h1>UDK-Engine 重构改造方案</h1>
+      <p class="subtitle">
+        面向 A5 平台、仅保留 <code>ub_ctp</code> / <code>ub_rtp</code> / <code>uboe</code> / <code>roce</code>
+        与 AICPU / AIV 两条数据面执行体的独立引擎仓方案。基于 <code>hixl_0327</code> 现状裁剪，不依赖 LLM-DataDist 与 FabricMem。
+      </p>
+      <div class="badges">
+        <span class="badge blue">A5 only</span>
+        <span class="badge keep">ub_ctp / ub_rtp / uboe / roce</span>
+        <span class="badge keep">AICPU + AIV</span>
+        <span class="badge cut">移除 HCCS（A2/A3）</span>
+        <span class="badge cut">移除 FabricMem</span>
+        <span class="badge cut">移除 LLM-DataDist / ADXL</span>
+      </div>
+      <div class="stat-grid">
+        <div class="stat"><div class="num">4 → 2</div><div class="lbl">引擎收敛（保留 HixlEngine / AivEngine）</div></div>
+        <div class="stat"><div class="num cut">≈ 2.7 万行</div><div class="lbl">预计删除代码（约 47%）</div></div>
+        <div class="stat"><div class="num ok">≈ 2.9 万行</div><div class="lbl">预计保留代码（含设备算子）</div></div>
+        <div class="stat"><div class="num">19</div><div class="lbl">对外 Hixl API 全部保留</div></div>
+      </div>
+      <div class="meta-row">
+        <span>基线仓库：<b>m:\hixl0828\hixl_0327</b></span>
+        <span>目标产物：<b>udk-engine 独立仓</b></span>
+        <span>文档版本：<b>v1.0</b></span>
+        <span>日期：<b>2026-11-28</b></span>
+      </div>
+    </header>
+
+    <!-- ============ 01 ============ -->
+    <section id="s1">
+      <h2><span class="no">01</span>目标与边界</h2>
+
+      <h3>1.1 一句话目标</h3>
+      <p>
+        把 <code>hixl_0327</code> 中“A5 + UB/RoCE + AICPU/AIV”这条可运行主线抽成独立仓：
+        <mark class="key">控制面沿用 CS（自研 socket 协议 + hcomm 通道），数据面只保留 AICPU 算子与 AIV 直驱两种执行体</mark>，
+        删掉 HCCS、FabricMem、LLM-DataDist 及其依赖。
+      </p>
+
+      <h3>1.2 范围矩阵</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>维度</th><th>保留</th><th>删除</th><th>理由</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>芯片代际</td>
+              <td><span class="tag ok">kV5（A5）</span></td>
+              <td><span class="tag cut">kV2 / kV3（A2/A3）</span></td>
+              <td>只维护一条 SoC 分支，去掉 V2/V3 的 endpoint 生成与 HCCS 路径</td>
+            </tr>
+            <tr>
+              <td>通信协议</td>
+              <td><code>ub_ctp</code>、<code>ub_rtp</code>、<code>uboe</code>、<code>roce</code></td>
+              <td><span class="tag cut">hccs</span></td>
+              <td>A5 主线是 UB 全连接 + UBoE/UB-RTP 跨实例 + RoCE 回退</td>
+            </tr>
+            <tr>
+              <td>数据面执行体</td>
+              <td><span class="tag ok">AICPU 算子</span><span class="tag ok">AIV 直驱（SIMD/SIMT）</span></td>
+              <td><span class="tag cut">FabricMem（SIO/SDMA）</span></td>
+              <td>FabricMem 依赖虚拟内存管理与 AICPU 展开，独立且最重</td>
+            </tr>
+            <tr>
+              <td>上层语义</td>
+              <td><code>Hixl</code> 单边 API、<code>HixlCS</code> 显式 API</td>
+              <td><span class="tag cut">LLM-DataDist v1/v2</span><span class="tag cut">ADXL</span></td>
+              <td>KV Cache 语义层与 HCCL 单边批处理不再属于 UDK 范围</td>
+            </tr>
+            <tr>
+              <td>引擎实现</td>
+              <td><span class="tag ok">HixlEngine</span><span class="tag ok">AivEngine</span></td>
+              <td><span class="tag cut">CommEngine</span><span class="tag cut">FabricMemEngine</span></td>
+              <td>CommEngine 走 ADXL/HCCL，FabricMemEngine 整体出仓</td>
+            </tr>
+            <tr>
+              <td>语言绑定</td>
+              <td><span class="tag mod">C++（必需）</span></td>
+              <td><span class="tag cut">Python（一期建议移出）</span></td>
+              <td>pybind 绑定可后续按需恢复；一期减少构建面</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>1.3 非目标（明确不做）</h3>
+      <ul>
+        <li>不做 HCCL 集合通信、不做 ADXL 兼容层、不做 relay（BufferPool）中转模式。</li>
+        <li>不做 FabricMem 的统一编址、SIO/SDMA 与 AICPU 展开。</li>
+        <li>不做 LLM-DataDist 的 KV Cache 语义、CacheManager、LayerSynchronizer。</li>
+        <li>不承诺 A2/A3 运行；非 kV5 SoC 在初始化阶段显式返回 <code>UNSUPPORTED</code>。</li>
+      </ul>
+
+      <div class="callout">
+        <b>关键判断：</b>在本仓中，“engine”有两个层次——<b>控制面引擎</b>（HixlEngine / AivEngine）与
+        <b>数据面执行体</b>（AICPU 算子 / AIV 直驱）。本次裁剪只保留这两层各两条主线，不再保留第三种执行体。
+      </div>
+    </section>
+
+    <!-- ============ 02 ============ -->
+    <section id="s2">
+      <h2><span class="no">02</span>现状盘点与裁剪结论</h2>
+
+      <h3>2.1 现有引擎与选路链</h3>
+      <p>
+        <code>EngineFactory::CreateEngine</code> 当前按优先级选择四个引擎：
+        FabricMem → AivDirect → HixlCS（含三条子判据）→ Comm。裁剪后只剩 AivDirect / HixlCS 两条。
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>引擎</th><th>控制面</th><th>数据面</th><th>代码位置</th><th>结论</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><b>HixlEngine</b></td>
+              <td>自研 CS：socket 握手、endpoint 交换、内存 tag</td>
+              <td>hcomm 通道 + AICPU 算子；host 敲 DB 的 fallback</td>
+              <td><code>engine/hixl_engine.cc</code>（473 行）</td>
+              <td><span class="tag ok">保留（核心）</span></td>
+            </tr>
+            <tr>
+              <td><b>AivEngine</b></td>
+              <td>委托内部 HixlEngine</td>
+              <td>AIV kernel 内直接构造 WQE / 敲 doorbell</td>
+              <td><code>engine/aiv_engine.cc</code>（580 行）</td>
+              <td><span class="tag ok">保留</span></td>
+            </tr>
+            <tr>
+              <td><b>CommEngine</b></td>
+              <td>ADXL</td>
+              <td>HCCL 单边 BatchPut/BatchGet</td>
+              <td><code>engine/comm_engine.cc</code>（96 行）</td>
+              <td><span class="tag cut">删除</span></td>
+            </tr>
+            <tr>
+              <td><b>FabricMemEngine</b></td>
+              <td>独立 CS + 心跳协议</td>
+              <td>SIO / SDMA / AICPU 展开</td>
+              <td><code>engine/fabric_mem_engine.cc</code>（380 行）+ <code>fabric_mem/</code>（26 文件 / 5569 行）</td>
+              <td><span class="tag cut">删除</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>2.2 协议与 CommType 映射</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>线上协议串</th><th>CommType</th><th>枚举值</th><th>承载 Handler</th><th>底层</th><th>结论</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">ub_ctp</td><td class="mono">UB_D2D / UB_H2D / UB_D2H / UB_H2H</td><td>0 / 1 / 2 / 3</td><td>UbClientHandler（同实例组链路）</td><td>hcomm UB 通道 + URMA jetty</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">ub_rtp</td><td class="mono">UBG</td><td>7</td><td>DirectClientHandler（直驱）</td><td>设备 UB-RTP</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">uboe</td><td class="mono">UBOE</td><td>6</td><td>DirectClientHandler（直驱）</td><td>UBoE</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">roce</td><td class="mono">ROCE</td><td>4</td><td>DirectClientHandler（直驱）</td><td>RDMA / hccp</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">—</td><td class="mono">AIV</td><td>8</td><td>Direct/UB Handler + AIV 通道</td><td>AIV kernel 直驱</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">hccs</td><td class="mono">HCCS</td><td>5</td><td>DirectClientHandler</td><td>HCCS</td><td><span class="tag cut">删除</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout warn">
+        <b>ABI 提醒：</b>删除 HCCS 后 <b>不要重排枚举值</b>。保留 <code>COMM_TYPE_HCCS = 5</code> 的空位（或标注为 deprecated），
+        否则日志、wire 协议与既有 benchmark 数据会出现错位。
+      </div>
+
+      <h3>2.3 模块级去留与规模</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>模块</th><th>规模（约）</th><th>职责</th><th>处理</th></tr></thead>
+          <tbody>
+            <tr><td><code>src/hixl/engine</code></td><td>38 文件 / 7990 行</td><td>引擎、选路、连接与 Handler</td><td><span class="tag mod">保留并裁剪</span></td></tr>
+            <tr><td><code>src/hixl/cs</code></td><td>31 文件 / 6804 行</td><td>自研控制面 + hcomm 通道封装</td><td><span class="tag mod">保留，去 HCCS 分支</span></td></tr>
+            <tr><td><code>src/hixl/fabric_mem</code></td><td>26 文件 / 5569 行</td><td>FabricMem 分配器、槽位池、SIO/SDMA</td><td><span class="tag cut">整体删除</span></td></tr>
+            <tr><td><code>src/hixl/aiv</code> + <code>primitives</code></td><td>7 文件 / 1134 + 2242 行</td><td>AIV 通道/内存管理、设备侧原语</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td><code>src/hixl/proxy</code></td><td>10 文件 / 1077 行</td><td>hcomm / hccp / dsmi / dcmi / ascend_hal 代理</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td><code>src/hixl/common</code></td><td>21 文件 / 2340 行</td><td>日志、工具、内部类型、线程池</td><td><span class="tag mod">保留，清理常量</span></td></tr>
+            <tr><td><code>engine/endpoint_generator</code></td><td>8 文件 / 3009 行</td><td>A5/roce/hccs endpoint 生成</td><td><span class="tag mod">只留 A5 分支</span></td></tr>
+            <tr><td><code>src/llm_datadist</code>（含 adxl）</td><td>约 19605 行</td><td>KV Cache 语义层 + ADXL + HCCL 适配</td><td><span class="tag cut">整体删除</span></td></tr>
+            <tr><td><code>src/ops/hixl_kernel</code></td><td>AICPU 1556 + AIV 3754 行</td><td>AICPU 批处理算子、AIV SIMD/SIMT 算子</td><td><span class="tag mod">保留 AICPU/AIV，删 fabric_mem_*</span></td></tr>
+            <tr><td><code>src/python</code></td><td>约 956 行</td><td>hixl / llm_datadist 绑定</td><td><span class="tag mod">一期仅保留 hixl_py 或整体移出</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        按行数粗算，删除约 <b>2.7 万行</b>（LLM-DataDist 1.96 万 + FabricMem 0.56 万 + FabricMem 算子/绑定约 0.2 万），
+        保留约 <b>2.9 万行</b>。代码量下降接近一半，但控制面与两条数据面主线完整保留。
+      </p>
+    </section>
+
+    <!-- ============ 03 ============ -->
+    <section id="s3">
+      <h2><span class="no">03</span>目标代码结构</h2>
+
+      <h3>3.1 目录树</h3>
+      <pre class="tree">udk-engine/
+├── include/udk/
+│   ├── udk.h                     <span class="c-keep">主 API（由 hixl.h 改名/收敛）</span>
+│   ├── udk_types.h               <span class="c-keep">类型、状态码、TransferArgs</span>
+│   ├── udk_cs.h                  <span class="c-mod">可选：显式 server/client API</span>
+│   └── udk/aiv/                  <span class="c-keep">设备侧 Device API（header-only）</span>
+│       ├── hixl_dev_api.h        <span class="c-dim">SIMD 直驱</span>
+│       ├── hixl_dev_simt.h       <span class="c-dim">SIMT 直驱</span>
+│       └── hixl_aiv_op_param.h   <span class="c-dim">host / device 共享 ABI</span>
+├── src/
+│   ├── api/                      <span class="c-keep">HixlImpl：API → Engine 门面、异步建链</span>
+│   ├── engine/
+│   │   ├── engine.h              <span class="c-keep">IEngine 抽象</span>
+│   │   ├── engine_factory.cc     <span class="c-mod">两分支选路</span>
+│   │   ├── hixl_engine.{h,cc}    <span class="c-keep">CS 控制面 + AICPU/fallback</span>
+│   │   ├── aiv_engine.{h,cc}     <span class="c-keep">AIV 直驱 + 委托</span>
+│   │   ├── client_manager / hixl_client / hixl_server
+│   │   ├── client_handler*.{h,cc}   <span class="c-keep">Ub / Direct 及多 worker</span>
+│   │   ├── endpoint_matcher.cc   <span class="c-mod">去 HCCS 规则</span>
+│   │   └── endpoint_generator/   <span class="c-mod">仅 A5</span>
+│   ├── cs/                       <span class="c-keep">endpoint / channel / msg / transfer_pool / mem_store</span>
+│   ├── aiv/                      <span class="c-keep">channel_manager / memory_manager / backends / primitives</span>
+│   ├── proxy/                    <span class="c-keep">hcomm / hccp / dsmi / dcmi / ascend_hal</span>
+│   └── common/                   <span class="c-keep">日志、类型、工具、线程池</span>
+├── ops/
+│   ├── aicpu/                    <span class="c-keep">HixlBatchPut/Get + SyncTransferContext</span>
+│   └── aiv/{simd,simt}/          <span class="c-keep">.asc 入口与设备原语</span>
+├── tests/  examples/  benchmarks/  <span class="c-mod">按协议矩阵裁剪</span>
+├── cmake/  build.sh              <span class="c-keep">保留 ASC 工具链与设备子工程</span>
+└── scripts/package               <span class="c-mod">删除 llm_datadist 打包项</span></pre>
+
+      <h3>3.2 构建与产物</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>产物</th><th>来源</th><th>变化</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">libudk.so</td><td>src/{api,engine,cs,aiv,proxy,common}</td><td>由 libcann_hixl.so 改名；移除 adxl_static 链接</td></tr>
+            <tr><td class="mono">libcann_udk_kernel.so</td><td>ops/aicpu</td><td>只保留 BatchPut/BatchGet/SyncTransferContext</td></tr>
+            <tr><td class="mono">udk_kernel.json</td><td>ops/aicpu/*.ini</td><td>删除 HixlFabricMemBatchRead/Write</td></tr>
+            <tr><td class="mono">AIV 算子包</td><td>ops/aiv + cmake/aiv_launch</td><td>保留 SIMD/SIMT 入口与 VF 派生</td></tr>
+            <tr><td class="mono">libudk_py.so</td><td>src/python</td><td>可选，一期可不构建</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout warn">
+        <b>构建硬约束：</b>AIV 必须使用 <code>build.sh --aiv</code> 打开设备子工程；ASC 侧 <code>CMAKE_ASC_STANDARD=17</code>；
+        设备头必须使用仓根相对路径（<code>udk/aiv/...</code>），否则会被 CANN 安装包内的旧副本抢占。
+      </div>
+
+      <h3>3.3 命名与 ABI 迁移</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>项</th><th>基线</th><th>目标</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>头文件</td><td class="mono">include/hixl/hixl.h</td><td class="mono">include/udk/udk.h</td><td>API 语义不变，仅改名</td></tr>
+            <tr><td>命名空间</td><td class="mono">hixl</td><td class="mono">udk</td><td>可保留 <code>namespace hixl = udk;</code> 兼容别名</td></tr>
+            <tr><td>CS 头</td><td class="mono">include/cs/hixl_cs.h</td><td class="mono">include/udk/udk_cs.h</td><td>类型仍引用 hcomm 定义</td></tr>
+            <tr><td>库名</td><td class="mono">libcann_hixl</td><td class="mono">libudk</td><td>需同步 run 包与 set_env</td></tr>
+            <tr><td>线上协议串</td><td class="mono">ub_ctp / ub_rtp / uboe / roce</td><td>不变</td><td><b>不要改</b>，否则与对端不互通</td></tr>
+            <tr><td>CommType 数值</td><td>0–8</td><td>保持 0–8（5 留空）</td><td>保证日志/统计口径一致</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============ 04 ============ -->
+    <section id="s4">
+      <h2><span class="no">04</span>保留的 API</h2>
+
+      <h3>4.1 Hixl 主 API（全部保留）</h3>
+      <p>对外语义不变，仅头文件与命名空间改名。裁剪只影响 Options 与能力位，不影响方法签名。</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>API</th><th>语义</th><th>处理</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td class="mono">Initialize(local_engine, options)</td><td>初始化引擎与监听</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>2</td><td class="mono">Finalize()</td><td>资源清理</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>3</td><td class="mono">RegisterMem(mem, type, handle)</td><td>注册本地内存</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>4</td><td class="mono">DeregisterMem(handle)</td><td>解注册</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>5</td><td class="mono">Connect(remote, timeout)</td><td>同步建链</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>6</td><td class="mono">Disconnect(remote, timeout)</td><td>同步断链</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>7</td><td class="mono">ConnectAsync / DisconnectAsync</td><td>异步建链/断链</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>8</td><td class="mono">GetAsyncConnectStatus ×2</td><td>异步状态查询</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>9</td><td class="mono">TransferSync(remote, op, descs, timeout)</td><td>同步搬运</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>10</td><td class="mono">TransferAsync(remote, op, descs, args, req)</td><td>异步搬运（含 aiv/aicpu 扩展字段）</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>11</td><td class="mono">GetTransferStatus ×2</td><td>单请求 / 批量查询</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>12</td><td class="mono">SendNotify / GetNotifies</td><td>控制面通知</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>13</td><td class="mono">GetCapability(feature, value)</td><td>能力查询</td><td><span class="tag mod">裁剪能力位</span></td></tr>
+            <tr><td>14</td><td class="mono">GetAddr(remote, va, len, mem_type, addr)</td><td>AIV 地址查询（URMA/UBMEM/RoCE）</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>15</td><td class="mono">GetRemoteMappedVa(...)</td><td>UBMEM 本端映射 LVA</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>16</td><td class="mono">GetDeviceChannelPtr(remote, ptr)</td><td>AIV channel 指针</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>17</td><td class="mono">GetDeviceChannelList(remote, type, group)</td><td>AIV channel 组快照</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td>18</td><td class="mono">GetAddr(..., channel_type, addr)</td><td>按逻辑通道类型查地址</td><td><span class="tag ok">保留</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>4.2 CS 显式 API（建议保留，供引擎内部与高级用户）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>类别</th><th>接口</th><th>处理</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>Server</td>
+              <td class="mono">HixlCSServerCreate / RegMem / UnregMem / Listen / GetRegisteredDevMem / Destroy</td>
+              <td><span class="tag ok">保留</span></td>
+            </tr>
+            <tr>
+              <td>Client 生命周期</td>
+              <td class="mono">HixlCSClientCreate / Connect / CreateAivChannel / GetRemoteMem / RegMem / UnregMem / Destroy</td>
+              <td><span class="tag ok">保留</span></td>
+            </tr>
+            <tr>
+              <td>数据传输</td>
+              <td class="mono">BatchPut/GetAsync、BatchPut/GetSync、BatchAivPut/GetAsync、BatchAicpuPut/GetAsync</td>
+              <td><span class="tag ok">保留</span></td>
+            </tr>
+            <tr>
+              <td>状态查询</td>
+              <td class="mono">HixlCSClientGetBatchStatus / QueryComplete</td>
+              <td><span class="tag ok">保留</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="c-dim">说明：AIV / AICPU 扩展接口原本标注“不对外发布”，建议在 UDK 中继续作为 internal header 暴露给引擎，不进公开 SDK。</p>
+
+      <h3>4.3 AIV Device API（header-only，零链接依赖）</h3>
+      <div class="pill-list">
+        <span class="pill">hixlDevPut / hixlDevGet（SIMD）</span>
+        <span class="pill">hixlSimtPut / hixlSimtGet（SIMT）</span>
+        <span class="pill">HixlDevChannel（scalar 参数）</span>
+        <span class="pill">HixlAivOpParam（host/device 共享 128B ABI）</span>
+        <span class="pill">timing / doorbell 原语</span>
+      </div>
+      <p>
+        这组头文件是 AIV 直驱的关键边界：<b>host 只下发 channel 指针与标量参数，设备侧自行构造 WQE</b>，
+        因此必须保持 header-only 与 ABI 稳定（128B 参数结构、16×u64 timing 行）。
+      </p>
+
+      <h3>4.4 Option 保留清单</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Option</th><th>用途</th><th>处理</th></tr></thead>
+          <tbody>
+            <tr><td class="mono">OPTION_LOCAL_COMM_RES</td><td>显式 endpoint 列表</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">OPTION_GLOBAL_RESOURCE_CONFIG</td><td>qos、listen_port、max_active_channels、multi_channel、fabric_memory（删除子项）</td><td><span class="tag mod">删除 fabric_memory.*</span></td></tr>
+            <tr><td class="mono">OPTION_RDMA_TRAFFIC_CLASS / SERVICE_LEVEL</td><td>RoCE tc/sl</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">OPTION_ENABLE_AIV_DIRECT</td><td>选择 AivEngine</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">OPTION_ENABLE_AIV_UBMEM</td><td>UBMEM 轨开关</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">OPTION_AIV_JETTY_NUM</td><td>每 core jetty 数</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">OPTION_AUTO_CONNECT</td><td>懒建链</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">OPTION_TOPO_FILE_PATH</td><td>拓扑文件</td><td><span class="tag ok">保留</span></td></tr>
+            <tr><td class="mono">OPTION_ENABLE_USE_FABRIC_MEM</td><td>FabricMem</td><td><span class="tag cut">删除</span></td></tr>
+            <tr><td class="mono">OPTION_BUFFER_POOL</td><td>relay 中转池（ADXL 路径）</td><td><span class="tag cut">删除</span></td></tr>
+            <tr><td class="mono">adxl::OPTION_* 别名</td><td>ADXL 兼容键</td><td><span class="tag cut">删除</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============ 05 ============ -->
+    <section id="s5">
+      <h2><span class="no">05</span>代码调用层次</h2>
+
+      <h3>5.1 分层调用图</h3>
+      <figure>
+        <svg viewBox="0 0 1120 660" role="img" aria-label="UDK-Engine 分层调用图">
+          <defs>
+            <marker id="arrowDown" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#8a94a6"></path>
+            </marker>
+            <marker id="arrowRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#c02a2a"></path>
+            </marker>
+          </defs>
+          <style>
+            .band{fill:#fbfcfe;stroke:#e2e7ef;stroke-width:1;}
+            .bandLabel{font:700 11px sans-serif;fill:#5c6675;letter-spacing:.08em;}
+            .chip{fill:#ffffff;stroke:#cfd8e5;stroke-width:1;rx:7;}
+            .chipKeep{fill:#f2fbf6;stroke:#bfe3cc;}
+            .chipMod{fill:#fffaf2;stroke:#f2d5b3;}
+            .chipDel{fill:#fff5f5;stroke:#f3c9c9;stroke-dasharray:4 3;}
+            .ct{font:12px "Segoe UI","Microsoft YaHei",sans-serif;fill:#26303f;text-anchor:middle;}
+            .ctMono{font:11.5px ui-monospace,Consolas,monospace;fill:#1f3556;text-anchor:middle;}
+            .ctDel{font:11.5px "Segoe UI","Microsoft YaHei",sans-serif;fill:#c02a2a;text-anchor:middle;}
+            .axis{stroke:#8a94a6;stroke-width:1.4;fill:none;marker-end:url(#arrowDown);}
+            .axisTxt{font:11px "Segoe UI","Microsoft YaHei",sans-serif;fill:#5c6675;}
+          </style>
+
+          <!-- 左侧方向轴 -->
+          <line x1="72" y1="86" x2="72" y2="628" class="axis"></line>
+          <text x="58" y="360" class="axisTxt" transform="rotate(-90 58 360)" text-anchor="middle">调用 / 依赖方向</text>
+
+          <!-- Band 1 -->
+          <rect x="96" y="14" width="1000" height="64" class="band" rx="8"></rect>
+          <text x="110" y="34" class="bandLabel">应用层</text>
+          <rect x="110" y="40" width="200" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="210" y="60" class="ctMono">Hixl API（udk.h）</text>
+          <rect x="330" y="40" width="170" height="30" class="chip chipMod" rx="7"></rect>
+          <text x="415" y="60" class="ctMono">CS API（可选）</text>
+          <rect x="520" y="40" width="250" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="645" y="60" class="ctMono">AIV Device API（header-only）</text>
+
+          <!-- Band 2 -->
+          <rect x="96" y="90" width="1000" height="64" class="band" rx="8"></rect>
+          <text x="110" y="110" class="bandLabel">引擎 / 门面</text>
+          <rect x="110" y="116" width="120" height="30" class="chip" rx="7"></rect>
+          <text x="170" y="136" class="ctMono">HixlImpl</text>
+          <rect x="250" y="116" width="140" height="30" class="chip" rx="7"></rect>
+          <text x="320" y="136" class="ctMono">EngineFactory</text>
+          <rect x="410" y="116" width="210" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="515" y="136" class="ctMono">HixlEngine（控制面）</text>
+          <rect x="640" y="116" width="220" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="750" y="136" class="ctMono">AivEngine（AIV 直驱）</text>
+          <rect x="880" y="116" width="200" height="30" class="chip chipDel" rx="7"></rect>
+          <text x="980" y="136" class="ctDel">CommEngine / FabricMemEngine</text>
+
+          <!-- Band 3 -->
+          <rect x="96" y="166" width="1000" height="64" class="band" rx="8"></rect>
+          <text x="110" y="186" class="bandLabel">连接与路由</text>
+          <rect x="110" y="192" width="120" height="30" class="chip" rx="7"></rect>
+          <text x="170" y="212" class="ctMono">ClientManager</text>
+          <rect x="245" y="192" width="120" height="30" class="chip" rx="7"></rect>
+          <text x="305" y="212" class="ctMono">HixlClient</text>
+          <rect x="380" y="192" width="120" height="30" class="chip" rx="7"></rect>
+          <text x="440" y="212" class="ctMono">HixlServer</text>
+          <rect x="515" y="192" width="150" height="30" class="chip" rx="7"></rect>
+          <text x="590" y="212" class="ctMono">EndpointMatcher</text>
+          <rect x="680" y="192" width="190" height="30" class="chip chipMod" rx="7"></rect>
+          <text x="775" y="212" class="ctMono">EndpointGenerator（A5）</text>
+          <rect x="885" y="192" width="195" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="982" y="212" class="ctMono">AivChannelManager</text>
+
+          <!-- Band 4 -->
+          <rect x="96" y="242" width="1000" height="64" class="band" rx="8"></rect>
+          <text x="110" y="262" class="bandLabel">Handler</text>
+          <rect x="110" y="268" width="150" height="30" class="chip" rx="7"></rect>
+          <text x="185" y="288" class="ctMono">IClientHandler</text>
+          <rect x="275" y="268" width="160" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="355" y="288" class="ctMono">UbClientHandler</text>
+          <rect x="450" y="268" width="190" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="545" y="288" class="ctMono">UbMultiChannelHandler</text>
+          <rect x="655" y="268" width="170" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="740" y="288" class="ctMono">DirectClientHandler</text>
+          <rect x="840" y="268" width="240" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="960" y="288" class="ctMono">DirectMultiChannelHandler</text>
+
+          <!-- Band 5 -->
+          <rect x="96" y="318" width="1000" height="64" class="band" rx="8"></rect>
+          <text x="110" y="338" class="bandLabel">CS 服务层</text>
+          <rect x="110" y="344" width="140" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="180" y="364" class="ctMono">HixlCSClient</text>
+          <rect x="265" y="344" width="140" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="335" y="364" class="ctMono">HixlCSServer</text>
+          <rect x="420" y="344" width="160" height="30" class="chip" rx="7"></rect>
+          <text x="500" y="364" class="ctMono">Endpoint / Channel</text>
+          <rect x="595" y="344" width="140" height="30" class="chip" rx="7"></rect>
+          <text x="665" y="364" class="ctMono">HixlMemStore</text>
+          <rect x="750" y="344" width="130" height="30" class="chip" rx="7"></rect>
+          <text x="815" y="364" class="ctMono">TransferPool</text>
+          <rect x="895" y="344" width="185" height="30" class="chip" rx="7"></rect>
+          <text x="987" y="364" class="ctMono">GlobalConfig / MsgHandler</text>
+
+          <!-- Band 6 -->
+          <rect x="96" y="394" width="1000" height="64" class="band" rx="8"></rect>
+          <text x="110" y="414" class="bandLabel">代理层</text>
+          <rect x="110" y="420" width="140" height="30" class="chip" rx="7"></rect>
+          <text x="180" y="440" class="ctMono">HcommProxy</text>
+          <rect x="265" y="420" width="130" height="30" class="chip" rx="7"></rect>
+          <text x="330" y="440" class="ctMono">HccpProxy</text>
+          <rect x="410" y="420" width="190" height="30" class="chip" rx="7"></rect>
+          <text x="505" y="440" class="ctMono">DsmiProxy / DcmiProxy</text>
+          <rect x="615" y="420" width="170" height="30" class="chip" rx="7"></rect>
+          <text x="700" y="440" class="ctMono">AscendHalProxy</text>
+          <rect x="800" y="420" width="140" height="30" class="chip" rx="7"></rect>
+          <text x="870" y="440" class="ctMono">load_kernel</text>
+
+          <!-- Band 7 -->
+          <rect x="96" y="470" width="1000" height="64" class="band" rx="8"></rect>
+          <text x="110" y="490" class="bandLabel">平台层</text>
+          <rect x="110" y="496" width="140" height="30" class="chip" rx="7"></rect>
+          <text x="180" y="516" class="ctMono">libhcomm</text>
+          <rect x="265" y="496" width="130" height="30" class="chip" rx="7"></rect>
+          <text x="330" y="516" class="ctMono">liburma</text>
+          <rect x="410" y="496" width="160" height="30" class="chip" rx="7"></rect>
+          <text x="490" y="516" class="ctMono">hccp / RA 驱动</text>
+          <rect x="585" y="496" width="160" height="30" class="chip" rx="7"></rect>
+          <text x="665" y="516" class="ctMono">aclrt / runtime</text>
+          <rect x="760" y="496" width="120" height="30" class="chip" rx="7"></rect>
+          <text x="820" y="516" class="ctMono">HDC</text>
+
+          <!-- Band 8 -->
+          <rect x="96" y="546" width="1000" height="64" class="band" rx="8"></rect>
+          <text x="110" y="566" class="bandLabel">设备侧</text>
+          <rect x="110" y="572" width="300" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="260" y="592" class="ctMono">AICPU 算子（libcann_udk_kernel）</text>
+          <rect x="430" y="572" width="230" height="30" class="chip chipKeep" rx="7"></rect>
+          <text x="545" y="592" class="ctMono">AIV SIMD / SIMT 算子</text>
+          <rect x="680" y="572" width="220" height="30" class="chip" rx="7"></rect>
+          <text x="790" y="592" class="ctMono">URMA jetty / doorbell</text>
+
+          <!-- 关键下发箭头 -->
+          <line x1="660" y1="526" x2="660" y2="546" stroke="#c02a2a" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrowRed)"></line>
+          <text x="676" y="542" class="axisTxt" fill="#c02a2a">kernel 下发</text>
+        </svg>
+        <figcaption>图 1：UDK-Engine 分层调用与依赖关系（绿色为保留主线，橙色为改造，红色虚线为删除项）</figcaption>
+      </figure>
+
+      <h3>5.2 控制面建链（Connect）</h3>
+      <div class="flow">
+        <div class="flow-item"><b>Hixl::Connect</b> 进入 <code>HixlImpl</code>，加锁后取当前 <code>Engine</code>。</div>
+        <div class="flow-item"><b>HixlEngine::Connect</b> 通过监听地址与对端建立 CS 控制 socket，交换 <code>endpoint_list</code> 与内存 tag。</div>
+        <div class="flow-item"><b>EndpointMatcher</b> 按 A5 规则匹配链路：同实例优先 UB 组，其次 <code>uboe → ub_rtp → roce</code>。</div>
+        <div class="flow-item"><b>ClientHandlerFactory</b> 创建 <code>UbClientHandler</code>（组链路）或 <code>DirectClientHandler</code>（单链路），多 worker 时创建对应 Multi 变体。</div>
+        <div class="flow-item"><b>HixlCSClient</b> 逐 worker 建链：<code>Endpoint::CreateChannel</code> → <code>HcommProxy::ChannelCreate</code> → libhcomm 完成 jetty/通道握手。</div>
+        <div class="flow-item"><b>AivEngine::Connect</b> 在内部 HixlEngine 建链成功后，追加创建 <code>COMM_ENGINE_AIV</code> 通道，并完成 UBMEM share handle / RVA 交换。</div>
+      </div>
+
+      <h3>5.3 AICPU 数据面</h3>
+      <div class="flow">
+        <div class="flow-item"><code>Hixl::TransferAsync</code> 携带 <code>TransferArgs.aicpu_batch / aicpu_timing_addr</code> 进入引擎。</div>
+        <div class="flow-item"><code>HixlClient</code> 将 descs 拆给对应 Handler；AICPU 参数非零时路由 <code>TransferAicpuAsync</code>。</div>
+        <div class="flow-item"><code>UbClientHandler</code> / <code>DirectClientHandler</code> 调 <code>HixlCSClientBatchAicpuPut/GetAsync</code>。</div>
+        <div class="flow-item"><code>TransferPool</code> 分配 slot（独立 stream + thread + notify），填充 <code>HixlOneSideOpParam</code>（128B）。</div>
+        <div class="flow-item"><code>aclrtLaunchKernelWithConfig</code> 下发 <code>HixlBatchPut/Get</code> 算子；AICPU 内按 <code>aicpu_batch</code> 条 WQE 敲一次 DB。</div>
+        <div class="flow-item">host 以 notify / stream event 收敛完成，写设备侧 timing 行（可选）。</div>
+      </div>
+
+      <h3>5.4 AIV 直驱数据面</h3>
+      <div class="flow">
+        <div class="flow-item"><code>AivEngine::TransferAsync</code> 校验 <code>aiv_mem_type / compute_mode / blocks / lanes</code> 与内存类型匹配。</div>
+        <div class="flow-item">经 <code>ClientHandler::TransferAivAsync</code> → <code>HixlCSClientBatchAivPut/GetAsync</code>。</div>
+        <div class="flow-item">host 只下发 AIV kernel 入口与标量参数（含 channel 指针），<b>不在 host 构造 WQE</b>。</div>
+        <div class="flow-item">SIMD/SIMT 入口在设备侧展开：SIMD 由 AICORE 标量发射，SIMT 由 warp 协作填 WQE 并敲 doorbell。</div>
+        <div class="flow-item">UBMEM 路径先通过 <code>GetAddr</code> 取本端映射 LVA，再填入 <code>remote_addr</code> 做 GM 直读写。</div>
+      </div>
+
+      <div class="callout danger">
+        <b>与裁剪相关的边界：</b>FabricMem 的 “relay / SDMA / AICPU 展开” 不在这两条流程里；
+        LLM-DataDist 的 CacheManager / LayerSynchronizer 也不经过本仓 API。删除它们不会影响上述调用链。
+      </div>
+    </section>
+
+    <!-- ============ 06 ============ -->
+    <section id="s6">
+      <h2><span class="no">06</span>类图</h2>
+
+      <h3>6.1 引擎与连接管理</h3>
+      <figure>
+        <svg viewBox="0 0 1120 470" role="img" aria-label="引擎与连接管理类图">
+          <defs>
+            <marker id="tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+              <path d="M0,0 L12,6 L0,12 z" fill="#ffffff" stroke="#5c6675" stroke-width="1.2"></path>
+            </marker>
+            <marker id="arrowG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#5c6675"></path>
+            </marker>
+          </defs>
+          <style>
+            .cls{fill:#ffffff;stroke:#93a2b8;stroke-width:1.2;rx:7;}
+            .clsIface{fill:#f3f7ff;stroke:#1f5eff;stroke-width:1.3;}
+            .clsCore{fill:#f2fbf6;stroke:#0f7b3f;stroke-width:1.3;}
+            .clsDel{fill:#fff5f5;stroke:#c02a2a;stroke-width:1.1;stroke-dasharray:4 3;}
+            .n{font:12px "Segoe UI","Microsoft YaHei",sans-serif;fill:#1d2836;text-anchor:middle;}
+            .nm{font:11.5px ui-monospace,Consolas,monospace;fill:#1d2836;text-anchor:middle;}
+            .stereo{font:10px "Segoe UI","Microsoft YaHei",sans-serif;fill:#5c6675;text-anchor:middle;}
+            .rel{stroke:#5c6675;stroke-width:1.2;fill:none;marker-end:url(#arrowG);}
+            .inh{stroke:#1f5eff;stroke-width:1.2;fill:none;marker-end:url(#tri);stroke-dasharray:5 3;}
+            .lbl{font:10.5px "Segoe UI","Microsoft YaHei",sans-serif;fill:#5c6675;}
+            .xlbl{font:10.5px ui-monospace,Consolas,monospace;fill:#c02a2a;}
+          </style>
+
+          <!-- Row 0 -->
+          <rect x="24" y="18" width="120" height="42" class="cls" rx="7"></rect>
+          <text x="84" y="36" class="nm">Hixl</text>
+          <text x="84" y="51" class="stereo">对外 API</text>
+
+          <rect x="172" y="18" width="130" height="42" class="cls" rx="7"></rect>
+          <text x="237" y="36" class="nm">HixlImpl</text>
+          <text x="237" y="51" class="stereo">API 门面</text>
+
+          <rect x="330" y="18" width="150" height="42" class="cls" rx="7"></rect>
+          <text x="405" y="36" class="nm">EngineFactory</text>
+          <text x="405" y="51" class="stereo">两分支选路</text>
+
+          <rect x="510" y="18" width="160" height="42" class="clsIface" rx="7"></rect>
+          <text x="590" y="35" class="stereo">«interface»</text>
+          <text x="590" y="51" class="nm">IEngine</text>
+
+          <rect x="700" y="14" width="150" height="34" class="clsDel" rx="7"></rect>
+          <text x="775" y="35" class="xlbl">CommEngine</text>
+          <rect x="870" y="14" width="200" height="34" class="clsDel" rx="7"></rect>
+          <text x="970" y="35" class="xlbl">FabricMemEngine</text>
+
+          <!-- Row 1 -->
+          <rect x="420" y="106" width="180" height="52" class="clsCore" rx="7"></rect>
+          <text x="510" y="126" class="nm">HixlEngine</text>
+          <text x="510" y="143" class="stereo">CS 控制面 + AICPU</text>
+
+          <rect x="640" y="106" width="160" height="52" class="clsCore" rx="7"></rect>
+          <text x="720" y="126" class="nm">AivEngine</text>
+          <text x="720" y="143" class="stereo">AIV 直驱 + fallback</text>
+
+          <!-- Row 2 -->
+          <rect x="24" y="210" width="140" height="44" class="cls" rx="7"></rect>
+          <text x="94" y="237" class="nm">ClientManager</text>
+
+          <rect x="188" y="210" width="130" height="44" class="cls" rx="7"></rect>
+          <text x="253" y="237" class="nm">HixlClient</text>
+
+          <rect x="342" y="210" width="180" height="44" class="cls" rx="7"></rect>
+          <text x="432" y="230" class="nm">ClientHandlerFactory</text>
+          <text x="432" y="245" class="stereo">DIRECT / UB</text>
+
+          <rect x="546" y="210" width="180" height="44" class="clsIface" rx="7"></rect>
+          <text x="636" y="229" class="stereo">«interface»</text>
+          <text x="636" y="245" class="nm">IClientHandler</text>
+
+          <rect x="750" y="210" width="150" height="44" class="cls" rx="7"></rect>
+          <text x="825" y="237" class="nm">EndpointMatcher</text>
+
+          <rect x="924" y="210" width="170" height="44" class="cls" rx="7"></rect>
+          <text x="1009" y="230" class="nm">EndpointGenerator</text>
+          <text x="1009" y="245" class="stereo">A5 分支</text>
+
+          <!-- Row 3 -->
+          <text x="30" y="316" class="lbl">HixlServer / MsgReceiver /</text>
+          <text x="30" y="332" class="lbl">EndpointStore（控制面）</text>
+
+          <rect x="420" y="300" width="160" height="44" class="clsCore" rx="7"></rect>
+          <text x="500" y="327" class="nm">UbClientHandler</text>
+
+          <rect x="606" y="300" width="170" height="44" class="clsCore" rx="7"></rect>
+          <text x="691" y="327" class="nm">DirectClientHandler</text>
+
+          <rect x="800" y="300" width="180" height="44" class="cls" rx="7"></rect>
+          <text x="890" y="320" class="nm">MultiChannelDispatcher</text>
+          <text x="890" y="335" class="stereo">worker 拆分 / 线程池</text>
+
+          <!-- Row 4 -->
+          <rect x="360" y="384" width="190" height="44" class="clsCore" rx="7"></rect>
+          <text x="455" y="411" class="nm">UbMultiChannelHandler</text>
+
+          <rect x="576" y="384" width="210" height="44" class="clsCore" rx="7"></rect>
+          <text x="681" y="411" class="nm">DirectMultiChannelHandler</text>
+
+          <!-- Relations -->
+          <line x1="144" y1="39" x2="172" y2="39" class="rel"></line>
+          <line x1="302" y1="39" x2="330" y2="39" class="rel"></line>
+          <line x1="480" y1="39" x2="510" y2="39" class="rel" stroke-dasharray="4 3"></line>
+          <text x="495" y="12" class="lbl" text-anchor="middle">create</text>
+
+          <line x1="540" y1="106" x2="575" y2="60" class="inh"></line>
+          <line x1="675" y1="106" x2="612" y2="60" class="inh"></line>
+          <text x="585" y="84" class="lbl">实现</text>
+
+          <line x1="640" y1="132" x2="600" y2="132" class="rel" stroke-dasharray="4 3"></line>
+          <text x="620" y="100" class="lbl" text-anchor="middle">delegate</text>
+
+          <polyline points="420,150 94,150 94,210" class="rel"></polyline>
+          <text x="150" y="143" class="lbl">holds</text>
+
+          <line x1="164" y1="232" x2="188" y2="232" class="rel"></line>
+
+          <line x1="318" y1="232" x2="342" y2="232" class="rel"></line>
+          <line x1="522" y1="232" x2="546" y2="232" class="rel" stroke-dasharray="4 3"></line>
+          <text x="534" y="200" class="lbl" text-anchor="middle">create</text>
+
+          <line x1="560" y1="254" x2="520" y2="300" class="inh"></line>
+          <line x1="650" y1="254" x2="680" y2="300" class="inh"></line>
+
+          <line x1="455" y1="344" x2="455" y2="384" class="inh"></line>
+          <line x1="700" y1="344" x2="690" y2="384" class="inh"></line>
+
+          <line x1="900" y1="232" x2="924" y2="232" class="rel"></line>
+          <text x="912" y="200" class="lbl" text-anchor="middle">uses</text>
+
+          <polyline points="455,384 455,364 890,364 890,344" class="rel"></polyline>
+          <text x="642" y="358" class="lbl">uses（worker 拆分）</text>
+        </svg>
+        <figcaption>图 2：引擎、连接管理与 Handler 继承关系（虚线三角为接口实现，虚线箭头为创建/委托）</figcaption>
+        <div class="legend">
+          <span><i class="tri"></i>接口实现</span>
+          <span><i class="dash"></i>创建 / 委托</span>
+          <span><i></i>持有 / 使用</span>
+          <span>红色虚线框：本次删除</span>
+        </div>
+      </figure>
+
+      <h3>6.2 CS 与数据面</h3>
+      <figure>
+        <svg viewBox="0 0 1120 570" role="img" aria-label="CS 与数据面类图">
+          <defs>
+            <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#5c6675"></path>
+            </marker>
+          </defs>
+          <style>
+            .c2{fill:#ffffff;stroke:#93a2b8;stroke-width:1.2;}
+            .c2core{fill:#f2fbf6;stroke:#0f7b3f;stroke-width:1.3;}
+            .c2aiv{fill:#f3f7ff;stroke:#1f5eff;stroke-width:1.3;}
+            .c2dev{fill:#fffaf2;stroke:#b45309;stroke-width:1.2;stroke-dasharray:5 3;}
+            .t2{font:11.5px ui-monospace,Consolas,monospace;fill:#1d2836;text-anchor:middle;}
+            .t2s{font:10px "Segoe UI","Microsoft YaHei",sans-serif;fill:#5c6675;text-anchor:middle;}
+            .r2{stroke:#5c6675;stroke-width:1.1;fill:none;marker-end:url(#arrow2);}
+            .l2{font:10px "Segoe UI","Microsoft YaHei",sans-serif;fill:#5c6675;}
+          </style>
+
+          <!-- Row 0 -->
+          <rect x="24" y="16" width="190" height="44" class="c2" rx="7"></rect>
+          <text x="119" y="43" class="t2">IClientHandler</text>
+
+          <rect x="470" y="16" width="180" height="44" class="c2aiv" rx="7"></rect>
+          <text x="560" y="36" class="t2">AivChannelManager</text>
+          <text x="560" y="51" class="t2s">channel 组登记 / 健康</text>
+
+          <!-- Row 1 -->
+          <rect x="24" y="104" width="190" height="50" class="c2core" rx="7"></rect>
+          <text x="119" y="125" class="t2">HixlCSClient</text>
+          <text x="119" y="142" class="t2s">建链 / 内存 / 传输 / 完成</text>
+
+          <rect x="470" y="104" width="160" height="44" class="c2aiv" rx="7"></rect>
+          <text x="550" y="131" class="t2">DirectBackend</text>
+
+          <rect x="660" y="104" width="160" height="44" class="c2aiv" rx="7"></rect>
+          <text x="740" y="131" class="t2">UrmaBackend</text>
+
+          <rect x="850" y="104" width="180" height="44" class="c2aiv" rx="7"></rect>
+          <text x="940" y="131" class="t2">AivMemoryManager</text>
+
+          <!-- Row 2 -->
+          <rect x="24" y="200" width="130" height="44" class="c2" rx="7"></rect>
+          <text x="89" y="227" class="t2">Endpoint</text>
+
+          <rect x="176" y="200" width="130" height="44" class="c2" rx="7"></rect>
+          <text x="241" y="227" class="t2">Channel</text>
+
+          <rect x="328" y="200" width="150" height="44" class="c2" rx="7"></rect>
+          <text x="403" y="227" class="t2">HixlMemStore</text>
+
+          <rect x="500" y="200" width="150" height="44" class="c2" rx="7"></rect>
+          <text x="575" y="227" class="t2">TransferPool</text>
+
+          <rect x="672" y="200" width="140" height="44" class="c2" rx="7"></rect>
+          <text x="742" y="227" class="t2">GlobalConfig</text>
+
+          <rect x="834" y="200" width="200" height="44" class="c2aiv" rx="7"></rect>
+          <text x="934" y="220" class="t2">primitives</text>
+          <text x="934" y="235" class="t2s">hixlDevPut / hixlSimtGet</text>
+
+          <!-- Row 3 -->
+          <rect x="24" y="300" width="140" height="44" class="c2" rx="7"></rect>
+          <text x="94" y="327" class="t2">HcommProxy</text>
+
+          <rect x="186" y="300" width="130" height="44" class="c2" rx="7"></rect>
+          <text x="251" y="327" class="t2">HccpProxy</text>
+
+          <rect x="338" y="300" width="190" height="44" class="c2" rx="7"></rect>
+          <text x="433" y="327" class="t2">DsmiProxy / DcmiProxy</text>
+
+          <rect x="550" y="300" width="170" height="44" class="c2" rx="7"></rect>
+          <text x="635" y="327" class="t2">AscendHalProxy</text>
+
+          <rect x="742" y="300" width="140" height="44" class="c2" rx="7"></rect>
+          <text x="812" y="327" class="t2">load_kernel</text>
+
+          <rect x="904" y="300" width="190" height="44" class="c2dev" rx="7"></rect>
+          <text x="999" y="320" class="t2">AIV kernel</text>
+          <text x="999" y="335" class="t2s">SIMD / SIMT</text>
+
+          <!-- Row 4 -->
+          <rect x="24" y="400" width="140" height="40" class="c2" rx="7"></rect>
+          <text x="94" y="425" class="t2">libhcomm</text>
+
+          <rect x="186" y="400" width="130" height="40" class="c2" rx="7"></rect>
+          <text x="251" y="425" class="t2">liburma</text>
+
+          <rect x="338" y="400" width="190" height="40" class="c2" rx="7"></rect>
+          <text x="433" y="425" class="t2">hccp / RA 驱动</text>
+
+          <rect x="550" y="400" width="170" height="40" class="c2" rx="7"></rect>
+          <text x="635" y="425" class="t2">aclrt / runtime</text>
+
+          <rect x="742" y="400" width="140" height="40" class="c2" rx="7"></rect>
+          <text x="812" y="425" class="t2">HDC</text>
+
+          <!-- Row 5 -->
+          <rect x="24" y="492" width="240" height="44" class="c2dev" rx="7"></rect>
+          <text x="144" y="519" class="t2">AICPU kernel（BatchPut/Get）</text>
+
+          <rect x="300" y="492" width="200" height="44" class="c2" rx="7"></rect>
+          <text x="400" y="519" class="t2">URMA jetty / NIC</text>
+
+          <rect x="530" y="492" width="220" height="44" class="c2" rx="7"></rect>
+          <text x="640" y="519" class="t2">UB / RoCE 硬件</text>
+
+          <!-- Edges -->
+          <line x1="119" y1="60" x2="119" y2="104" class="r2"></line>
+          <line x1="119" y1="154" x2="89" y2="200" class="r2"></line>
+          <line x1="140" y1="154" x2="241" y2="200" class="r2"></line>
+          <line x1="160" y1="154" x2="403" y2="200" class="r2"></line>
+          <line x1="180" y1="154" x2="575" y2="200" class="r2"></line>
+          <line x1="200" y1="154" x2="742" y2="200" class="r2"></line>
+
+          <line x1="89" y1="244" x2="94" y2="300" class="r2"></line>
+          <line x1="241" y1="244" x2="251" y2="300" class="r2"></line>
+          <line x1="575" y1="244" x2="812" y2="300" class="r2"></line>
+
+          <line x1="94" y1="344" x2="94" y2="400" class="r2"></line>
+          <line x1="251" y1="344" x2="251" y2="400" class="r2"></line>
+          <line x1="433" y1="344" x2="433" y2="400" class="r2"></line>
+          <line x1="635" y1="344" x2="635" y2="400" class="r2"></line>
+          <line x1="812" y1="344" x2="812" y2="400" class="r2"></line>
+          <line x1="812" y1="440" x2="144" y2="492" class="r2"></line>
+          <text x="430" y="470" class="l2">kernel 下发（HDC）</text>
+
+          <line x1="560" y1="60" x2="550" y2="104" class="r2"></line>
+          <line x1="550" y1="148" x2="740" y2="148" class="r2"></line>
+          <text x="740" y="172" class="l2" text-anchor="middle">backend 选择</text>
+          <line x1="740" y1="148" x2="934" y2="200" class="r2"></line>
+          <line x1="940" y1="148" x2="934" y2="200" class="r2"></line>
+          <line x1="934" y1="244" x2="934" y2="300" class="r2"></line>
+
+          <line x1="164" y1="420" x2="186" y2="420" class="r2"></line>
+          <line x1="251" y1="440" x2="300" y2="492" class="r2"></line>
+          <line x1="500" y1="514" x2="530" y2="514" class="r2"></line>
+          <line x1="720" y1="420" x2="742" y2="420" class="r2"></line>
+          <text x="731" y="394" class="l2" text-anchor="middle">task</text>
+        </svg>
+        <figcaption>图 3：CS 组件、代理层与两条数据面（绿色为控制面/CS，蓝色为 AIV 直驱，橙色虚线为设备侧内核）</figcaption>
+      </figure>
+
+      <div class="callout">
+        <b>类图要点：</b>Handler 是 <b>路由与聚合</b>层，CS 是 <b>通道与内存</b>层；
+        两者之间只通过 <code>HixlCSClient</code> 的 C 接口交互。这样裁剪引擎（AICPU / AIV）时，
+        CS 与代理层可以原样复用，不需要跟着改。
+      </div>
+    </section>
+
+    <!-- ============ 07 ============ -->
+    <section id="s7">
+      <h2><span class="no">07</span>关键改造点</h2>
+
+      <h3>7.1 EngineFactory：四分支收敛为两分支</h3>
+      <pre><code>std::unique_ptr&lt;Engine&gt; EngineFactory::CreateEngine(const std::string &amp;local_engine,
+                                                    const std::map&lt;AscendString, AscendString&gt; &amp;options,
+                                                    HixlOptions &amp;parsed) {
+  if (HixlOptions::Parse(options, parsed) != SUCCESS) {
+    return nullptr;
+  }
+  // AIV 直驱与 AICPU 共用同一套 CS 控制面，只是数据面入口不同
+  if (parsed.EnableAivDirect().value_or(false)) {
+    return std::make_unique&lt;AivEngine&gt;(AscendString(local_engine.c_str()));
+  }
+  return std::make_unique&lt;HixlEngine&gt;(AscendString(local_engine.c_str()));
+}</code></pre>
+      <p>
+        同步删除：<code>FabricMemEngine</code> 分支、<code>CommEngine</code> 分支、BufferPool 判据、
+        <code>HIXL_HCOMM_VERSION_THRESHOLD</code> 的三条 HixlCS 选区判据（保留版本检查用于明确报错）。
+      </p>
+
+      <h3>7.2 CommType 与 EndpointMatcher</h3>
+      <pre><code>enum class CommType : uint32_t {
+  COMM_TYPE_UB_D2D = 0U,
+  COMM_TYPE_UB_H2D = 1U,
+  COMM_TYPE_UB_D2H = 2U,
+  COMM_TYPE_UB_H2H = 3U,
+  COMM_TYPE_ROCE   = 4U,
+  // 5 保留空位：原 COMM_TYPE_HCCS，禁止重排以保持日志/统计口径
+  COMM_TYPE_UBOE   = 6U,
+  COMM_TYPE_UBG    = 7U,   // ub_rtp
+  COMM_TYPE_AIV    = 8U
+};</code></pre>
+      <p>
+        <code>endpoint_matcher.cc</code> 中只删除两条 HCCS 规则（同实例 fallback 的 HCCS 项），
+        保留 <code>UB 组 → UBOE → UB_RTP → RoCE</code> 的优先级；跨实例规则保持
+        <code>UBOE → UB_RTP → RoCE</code>。
+      </p>
+
+      <h3>7.3 EndpointGenerator：只保留 A5</h3>
+      <ul>
+        <li>保留：<code>AutoGenA5EndpointList</code> → <code>AutoGenA5Core</code>（ScaleOut + ub_ctp 合并）、<code>AppendUbCtpEndpoints</code>、<code>FilterEndpointsByProtocolDescList</code>。</li>
+        <li>删除：<code>BuildDefaultDeviceEndpointInfoList</code>、<code>BuildHccsEndpoint</code>、<code>ParseHccsCommId</code>、<code>BuildNetInstanceId</code>（V2/V3 专用）以及 SoC 分派中的 kV2/kV3 分支。</li>
+        <li>SoC 门禁：<code>GetSocType != kV5</code> 直接返回 <code>UNSUPPORTED</code>，日志给出明确原因，避免“静默跑成 A2/A3 语义”。</li>
+      </ul>
+
+      <h3>7.4 删除 FabricMem / LLM-DataDist / ADXL</h3>
+      <div class="grid2">
+        <div class="card">
+          <h4>FabricMem</h4>
+          <ul>
+            <li><code>src/hixl/fabric_mem/*</code>（26 文件 / 5569 行）</li>
+            <li><code>engine/fabric_mem_engine.{h,cc}</code></li>
+            <li><code>ops/hixl_kernel/fabric_mem_aicpu_kernel.cc</code></li>
+            <li><code>ops/hixl_kernel/fabric_mem_stars_sdma.{h,cc}</code>、rtsq 头</li>
+            <li>ini 中的 HixlFabricMemBatchRead/Write</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h4>LLM-DataDist / ADXL</h4>
+          <ul>
+            <li><code>src/llm_datadist/**</code>（含 <code>adxl/</code> 约 5453 行）</li>
+            <li><code>include/llm_datadist</code>、<code>include/adxl</code></li>
+            <li><code>src/python/llm_*</code></li>
+            <li><code>engine/comm_engine.{h,cc}</code></li>
+            <li>CMake 中的 <code>adxl_static</code> 依赖</li>
+          </ul>
+        </div>
+      </div>
+      <p>
+        注意 <code>src/hixl/common/hixl_utils.h</code> 目前包含 <code>adxl/adxl_types.h</code>，
+        删除 ADXL 后需去掉该 include（实际只用到 <code>OPTION_*</code> 别名，改指向本仓常量）。
+      </p>
+
+      <h3>7.5 Option 与协议串清理</h3>
+      <ul>
+        <li>删除 <code>ParseFabricMemOptions</code>、<code>FabricMemoryConfig</code> 解析与 <code>enable_fabric_mem_</code>。</li>
+        <li>删除 <code>adxl::OPTION_*</code> 兼容读取（tc/sl/lcr/autoconnect 的 adxl 别名）。</li>
+        <li>删除 <code>COMM_PROTOCOL_HCCS</code> 的可达分支：endpoint_store、cs_server 的 <code>has_non_hccs_device_ep</code>、
+          cs_client 的 <code>use_notify_record</code> 判断。</li>
+        <li>协议串白名单收敛为 <code>{roce, ub_ctp, ub_rtp, uboe}</code>。</li>
+      </ul>
+
+      <h3>7.6 CMake 与打包</h3>
+      <ul>
+        <li>根 CMake：删除 <code>src/llm_datadist</code>、<code>src/experimental</code>（若有依赖）子目录；保留 <code>ENABLE_AIV</code> 与 <code>add_cann_device_project</code>。</li>
+        <li><code>src/hixl/CMakeLists.txt</code>：从 <code>HIXL_SRC_LIST</code> 去掉 <code>fabric_mem/*.cc</code>；链接去掉 <code>adxl_static</code>；保留 hcomm/hccp/dsmi/dcmi/ascend_hal。</li>
+        <li><code>ops/hixl_kernel/CMakeLists.txt</code>：只编译 batch_transfer / sync_transfer_context / transfer_context_manager / task_exception_handler。</li>
+        <li>打包脚本：删除 llm_datadist 的 so/头文件条目，保留 AIV 算子包与 ini→json 生成。</li>
+      </ul>
+
+      <h3>7.7 保留项不要“顺手重构”</h3>
+      <div class="callout warn">
+        以下边界是上板验证过的，改造时应保持原样：<b>HixlOneSideOpParam 128B</b>、<b>timing 行 16×u64/128B</b>、
+        <b>AIV 参数结构 128B</b>、<b>单批 ≤32 条 WQE 的 HDC 规模</b>、<b>SIMT 单 lane/多 lane 驱动模型</b>、
+        <b>UBMEM 传输使用本端映射 LVA</b>。这些不是裁剪项，改动会直接破坏 ABI 或上板行为。
+      </div>
+    </section>
+
+    <!-- ============ 08 ============ -->
+    <section id="s8">
+      <h2><span class="no">08</span>分阶段实施计划</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>阶段</th><th>目标</th><th>主要动作</th><th>退出判据</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><b>P0 骨架</b></td>
+              <td>新仓可编译、可链接</td>
+              <td>建目录与命名；删除 llm_datadist / fabric_mem / comm_engine / fabric_mem_engine；CMake 收敛；host-only 构建</td>
+              <td><code>build.sh</code> 通过；<code>Hixl</code> 空实现 smoke test 通过</td>
+            </tr>
+            <tr>
+              <td><b>P1 控制面 + UB</b></td>
+              <td>ub_ctp / uboe / ub_rtp / roce 可建链、可同步传输</td>
+              <td>保留 HixlEngine + CS + Ub/Direct Handler；去 HCCS 匹配；A5-only 门禁；内存注册与 endpoint 交换</td>
+              <td>单机 D2D 四协议 connect + TransferSync PASS</td>
+            </tr>
+            <tr>
+              <td><b>P2 AICPU</b></td>
+              <td>AICPU 算子路径可用</td>
+              <td>保留 TransferPool、BatchAicpuPut/Get、kernel ini/json、timing 行；多 worker 与 split_batch_size</td>
+              <td><code>--mode=aicpu</code> 单批 1/32/128 PASS；多 worker 1..16 PASS</td>
+            </tr>
+            <tr>
+              <td><b>P3 AIV</b></td>
+              <td>AIV 直驱可用</td>
+              <td>AivEngine + AivChannelManager + AivMemoryManager + SIMD/SIMT 算子；UBMEM LVA；RoCE 单 SIMD</td>
+              <td>SIMD/SIMT D2D、D2H、UBMEM 全部 PASS</td>
+            </tr>
+            <tr>
+              <td><b>P4 收尾</b></td>
+              <td>可交付</td>
+              <td>QoS、通知、异步建链、断言与日志、benchmark 基线、run 包与 set_env</td>
+              <td>功能矩阵全绿；性能不低于基线 95%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout ok">
+        <b>推荐顺序：</b>先做“能编译的最小仓”（P0），再按协议逐个点亮（P1），最后才碰设备算子（P2/P3）。
+        不要一开始就同时改控制面和设备侧，否则问题定位会互相掩盖。
+      </div>
+    </section>
+
+    <!-- ============ 09 ============ -->
+    <section id="s9">
+      <h2><span class="no">09</span>验证矩阵与风险</h2>
+
+      <h3>9.1 功能验证矩阵</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>类别</th><th>用例</th><th>期望</th></tr></thead>
+          <tbody>
+            <tr><td>UB 全连接</td><td>同实例 D2D / D2H / H2D（ub_ctp）</td><td>建链成功、数据校验 PASS、带宽接近基线</td></tr>
+            <tr><td>跨实例</td><td>uboe / ub_rtp / roce（device 与 host placement）</td><td>按优先级选路；非直连时 <code>dst_eid</code> 留空可路由</td></tr>
+            <tr><td>AICPU</td><td>batch=1/32/128、timing 开关、多 worker + split_batch_size</td><td>完成事件正确；timing 行按 worker 独立；无 HDC 超时</td></tr>
+            <tr><td>AIV</td><td>SIMD/SIMT、URMA/UBMEM/RoCE、多核共享 jetty</td><td>kernel 直驱 PASS；<code>GetAddr</code> LVA 正确；无 CQE 超时</td></tr>
+            <tr><td>QoS</td><td>0..7 逐值；多 worker 同值</td><td>建链成功；服务端按请求 qos 建通道</td></tr>
+            <tr><td>负向</td><td>hccs 协议串、FabricMem option、A2/A3 SoC</td><td>返回明确错误（<code>UNSUPPORTED</code> / <code>PARAM_INVALID</code>），不静默降级</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>9.2 风险清单</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>风险</th><th>影响</th><th>缓解</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>枚举/ABI 重排</td>
+              <td>日志、wire 协议、benchmark 对不上；与旧对端不互通</td>
+              <td>保留 0–8 数值；协议串不变；结构体尺寸 static_assert</td>
+            </tr>
+            <tr>
+              <td>hcomm 版本与接口承诺</td>
+              <td>HixlEngine 数据面依赖 libhcomm ≥ 9.1 的通道接口</td>
+              <td>启动时版本检查；接口缺失时明确报错；锁定 CANN 版本组合</td>
+            </tr>
+            <tr>
+              <td>CANN 旧头覆盖</td>
+              <td>ASC 编译命中安装包内旧 hixl 头，新常量不可见</td>
+              <td>物理移除旧 include 副本；CMake include 顺序只作兜底</td>
+            </tr>
+            <tr>
+              <td>设备侧打包</td>
+              <td>AICPU/AIV 产物缺失或 ini 未注册</td>
+              <td>保留 <code>add_cann_device_project</code> 与 ini→json；P0 就验证一次设备包</td>
+            </tr>
+            <tr>
+              <td>A5-only 门禁</td>
+              <td>误在 A2/A3 上运行，行为不可预期</td>
+              <td><code>GetSocType</code> 非 kV5 直接拒绝；文档与日志明确</td>
+            </tr>
+            <tr>
+              <td>FabricMem 依赖泄漏</td>
+              <td>删除后仍有 include/option/ini 残留导致编译或运行失败</td>
+              <td>全局搜索 <code>fabric</code> / <code>FabricMem</code> / <code>HCCL_INTRA_ROCE</code>，逐项清理</td>
+            </tr>
+            <tr>
+              <td>UBMEM 地址语义</td>
+              <td>把对端 RVA 直接当 <code>remote_addr</code>，传输失败或写错地址</td>
+              <td>保持“先 GetAddr 取本端 LVA 再传”的既有约束，加断言与文档</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============ 10 ============ -->
+    <section id="s10">
+      <h2><span class="no">10</span>附录：文件级裁剪清单</h2>
+
+      <h3>10.1 直接删除</h3>
+      <pre class="tree">src/llm_datadist/**                       <span class="c-del">全部（含 adxl/、cache_mgr/、data_transfer/、fsm/、link_mgr/）</span>
+src/hixl/fabric_mem/**                    <span class="c-del">全部 26 文件</span>
+src/hixl/engine/comm_engine.{h,cc}        <span class="c-del">96 行</span>
+src/hixl/engine/fabric_mem_engine.{h,cc}  <span class="c-del">380 行</span>
+src/ops/hixl_kernel/fabric_mem_*.{cc,h}   <span class="c-del">AICPU/SDMA/RTSQ</span>
+src/ops/hixl_kernel/aiv/... （FabricMem 相关）<span class="c-del">按依赖清理</span>
+src/python/llm_wrapper/**                 <span class="c-del">LLM 绑定</span>
+src/python/llm_datadist/**                <span class="c-del">LLM 绑定</span>
+include/llm_datadist/**                   <span class="c-del">公开头</span>
+include/adxl/**                           <span class="c-del">公开头</span>
+examples/cpp/fabric_mem_d2d.cpp           <span class="c-del">示例</span>
+examples/cpp/decoder_* / prompt_*         <span class="c-del">KV 语义示例</span></pre>
+
+      <h3>10.2 保留但裁剪</h3>
+      <pre class="tree">src/hixl/engine/engine_factory.cc         <span class="c-mod">四分支 → 两分支</span>
+src/hixl/engine/endpoint_matcher.cc       <span class="c-mod">删除 HCCS 规则（2 条）</span>
+src/hixl/engine/endpoint_generator/*.cc   <span class="c-mod">删除 V2/V3 与 HCCS 分支</span>
+src/hixl/engine/hixl_options.{h,cc}       <span class="c-mod">删除 FabricMem/BufferPool/adxl 别名</span>
+src/hixl/cs/endpoint_store.cc             <span class="c-del">HCCS 特判</span>
+src/hixl/cs/hixl_cs_server.cc             <span class="c-del">has_non_hccs_device_ep 分支</span>
+src/hixl/cs/hixl_cs_client.cc             <span class="c-del">use_notify_record / HCCS 分支</span>
+src/hixl/common/hixl_inner_types.h        <span class="c-del">kProtocolHccs 及 FabricMem 常量</span>
+src/ops/hixl_kernel/libcann_hixl_kernel.ini <span class="c-del">删除 FabricMem 两个算子</span>
+CMakeLists.txt / src/hixl/CMakeLists.txt  <span class="c-mod">去 llm_datadist、fabric_mem、adxl_static</span></pre>
+
+      <h3>10.3 原样保留（不动）</h3>
+      <div class="pill-list">
+        <span class="pill">src/hixl/cs/*（除 HCCS 特判）</span>
+        <span class="pill">src/hixl/aiv/*</span>
+        <span class="pill">src/hixl/proxy/*</span>
+        <span class="pill">src/hixl/common/*（除常量）</span>
+        <span class="pill">ops/aicpu 批处理算子</span>
+        <span class="pill">ops/aiv simd/simt 入口</span>
+        <span class="pill">include/udk/aiv 设备 API</span>
+        <span class="pill">cmake/aiv_launch</span>
+      </div>
+
+      <div class="callout">
+        <b>验收口径建议：</b>以“协议 × 执行体”的笛卡尔积作为主验收面（4 协议 × AICPU/AIV），
+        再叠加多 worker、QoS、UBMEM 三个横向维度；FabricMem / LLM-DataDist / HCCS 只做负向用例，确认被明确拒绝。
+      </div>
+    </section>
+
+    <footer>
+      <p>
+        本报告基于 <code>m:\hixl0828\hixl_0327</code> 现状整理，行数为仓内文件统计的近似值，用于规模判断而非精确度量。
+        方案中的目录、类名与接口均为建议形态，落地时可结合仓规与评审意见调整。
+      </p>
+    </footer>
+
+  </main>
+</div>
+</body>
+</html>

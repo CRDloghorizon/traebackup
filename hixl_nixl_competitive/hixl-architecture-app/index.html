@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <!-- 响应式视口：小屏设备良好缩放 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="HIXL（Huawei Xfer Library）软件架构可视化：分层架构图、组件关系、数据流与技术栈。" />
+  <title>HIXL 软件架构图</title>
+
+  <!-- 内联 favicon，避免请求 /favicon.ico 404 -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='%236ea8ff'/%3E%3Ctext x='16' y='23' font-family='Arial,sans-serif' font-size='20' font-weight='bold' fill='%23fff' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E" />
+
+  <!-- D3.js v7：专业可视化，用于架构图缩放/平移/布局 -->
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+  <!-- ============ 顶部导航栏 ============ -->
+  <header class="navbar">
+    <div class="nav-brand">
+      <span class="logo-badge">H</span>
+      <div class="nav-title">
+        <h1>HIXL 软件架构图</h1>
+        <p class="subtitle">Huawei Xfer Library · 昇腾单边通信引擎 · LLM 推理 KV-Cache 传输</p>
+      </div>
+    </div>
+    <nav class="nav-links">
+      <button class="nav-btn active" data-scroll="diagram-wrap" title="回到架构图">架构总览</button>
+      <button class="nav-btn" data-scroll="legend-block" title="图例与协议栈说明">图例</button>
+      <button class="nav-btn" data-scroll="tech-panel" title="核心技术栈与数据流">技术栈</button>
+      <button class="nav-btn" data-scroll="info-panel" title="选中节点详情">详情</button>
+    </nav>
+    <button id="btn-reset" class="nav-btn ghost" title="重置视图">重置视图</button>
+  </header>
+
+  <!-- ============ 主内容区：左侧图 + 右侧面板 ============ -->
+  <div class="layout">
+
+    <!-- 架构图主展示区 -->
+    <main id="diagram-wrap" class="diagram-wrap">
+      <!-- 层级筛选条 -->
+      <div class="filter-bar" id="filter-bar" aria-label="层级筛选"></div>
+
+      <!-- SVG 画布（由 app.js 动态填充） -->
+      <div class="svg-box">
+        <svg id="arch-svg" role="img" aria-label="HIXL 分层架构图"></svg>
+        <!-- 控制条：缩放/平移按钮 + 提示 -->
+        <div class="toolbar">
+          <div class="tb-group">
+            <button id="zoom-in" title="放大" aria-label="放大">＋</button>
+            <button id="zoom-out" title="缩小" aria-label="缩小">－</button>
+            <button id="zoom-fit" title="适应画布" aria-label="适应画布">⤢</button>
+            <button id="zoom-100" title="实际大小" aria-label="实际大小">100%</button>
+          </div>
+          <span class="hint">拖拽平移 · 滚轮缩放 · 点击节点查看详情 · 点击组名展开/折叠</span>
+        </div>
+      </div>
+
+      <!-- 空态提示（筛选全关时显示） -->
+      <div id="empty-state" class="empty-state hidden">暂无可显示的层级，请在筛选条中恢复至少一个层级。</div>
+    </main>
+
+    <!-- 说明面板（右侧栏） -->
+    <aside id="info-panel" class="info-panel">
+      <section class="panel-sec">
+        <h3>节点详情</h3>
+        <div id="detail-body" class="detail-body">
+          <div class="placeholder">
+            <p>点击任意架构节点，查看其职责、所属层级、技术栈与关联数据流。</p>
+            <p class="dim">小贴士：在节点上悬停可高亮其关联连线。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="legend-block" class="panel-sec">
+        <h3>图例与图层</h3>
+        <ul id="legend-list" class="legend-list"></ul>
+        <div class="legend-legend">
+          <p><span class="swire solid"></span> 数据面 · <span class="swire dashed"></span> 控制面 · <span class="swire dotted"></span> 类型/物理</p>
+          <p><span class="sw-arrow">↓</span> 向下调用 · <span class="sw-arrow">↑</span> 向上返回 · <span class="sw-arrow">⇅</span> 双向</p>
+        </div>
+      </section>
+
+      <section id="tech-panel" class="panel-sec">
+        <h3>核心技术栈 / 数据流</h3>
+        <div id="tech-list" class="tech-list"></div>
+      </section>
+    </aside>
+  </div>
+
+  <!-- 页脚 -->
+  <footer class="footer">
+    <p>HIXL 架构可视化 · 依据 m:\commlib\hixl 源码归纳 · 冷启动展示 · 仅供学习参考</p>
+  </footer>
+
+  <!-- 加载数据源与渲染逻辑（顺序：data -> app） -->
+  <script src="js/data.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

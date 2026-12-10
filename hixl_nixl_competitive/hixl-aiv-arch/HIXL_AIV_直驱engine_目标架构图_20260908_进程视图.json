@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "HIXL AIV 直驱 Engine — 进程视图",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "viewBox": [1380, 740]
+  },
+  "components": [
+    { "id": "main_th", "type": "frontend", "label": "用户主线程", "sublabel": "Init · RegMem · Connect", "pos": [40, 110], "size": [200, 90] },
+    { "id": "cs_pool", "type": "backend", "label": "传输线程池", "sublabel": "transfer_pool（既有）", "pos": [440, 110], "size": [200, 90] },
+
+    { "id": "memstore", "type": "security", "label": "MemStore 校验", "sublabel": "注册 · 鉴权 · VA 换算", "pos": [40, 270], "size": [200, 90] },
+    { "id": "aicpu_op", "type": "backend", "label": "AICPU 算子", "sublabel": "batch_get/put（既有）", "pos": [440, 270], "size": [200, 90] },
+    { "id": "udma_hw", "type": "external", "label": "UDMA 硬件队列", "sublabel": "SQ 消费 · 写 CQE", "pos": [840, 270], "size": [200, 100] },
+
+    { "id": "hcomm_mgr", "type": "backend", "label": "hcomm 资源管理", "sublabel": "channel · jetty · slab", "pos": [40, 430], "size": [200, 90] },
+
+    { "id": "aiv_kernel", "type": "frontend", "label": "AIV Kernel", "sublabel": "直驱 WQE · 直访 IPC", "pos": [440, 590], "size": [220, 100] },
+    { "id": "dev_exec", "type": "backend", "label": "Device API 执行体", "sublabel": "DevPut · Drain · GetPtr", "pos": [840, 590], "size": [200, 100] },
+    { "id": "sync", "type": "security", "label": "同步机制", "sublabel": "CQE · notify · fence", "pos": [1120, 590], "size": [200, 100] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Host 控制面（既有）", "wraps": ["main_th", "memstore", "hcomm_mgr"] },
+    { "kind": "security-group", "label": "既有 AICPU 数据面", "wraps": ["cs_pool", "aicpu_op"] },
+    { "kind": "region", "label": "新建 · AIV 直驱数据面", "wraps": ["aiv_kernel", "dev_exec", "sync"] }
+  ],
+  "connections": [
+    { "id": "c_reg", "from": "main_th", "to": "memstore", "label": "RegMem", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "c_async", "from": "main_th", "to": "cs_pool", "label": "TransferAsync", "fromSide": "right", "toSide": "left" },
+    { "id": "c_mgr", "from": "memstore", "to": "hcomm_mgr", "label": "登记 mem", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "c_launch", "from": "cs_pool", "to": "aicpu_op", "label": "下发 kernel", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "c_sqe", "from": "aicpu_op", "to": "udma_hw", "label": "既有 SQE", "fromSide": "right", "toSide": "left" },
+    { "id": "c_handle", "from": "hcomm_mgr", "to": "aiv_kernel", "label": "channel 指针下发", "fromSide": "right", "toSide": "left" },
+    { "id": "c_call", "from": "aiv_kernel", "to": "dev_exec", "label": "hixlDev*", "variant": "emphasis", "fromSide": "right", "toSide": "left" },
+    { "id": "c_wqe", "from": "dev_exec", "to": "udma_hw", "label": "WQE + doorbell", "variant": "emphasis", "fromSide": "top", "toSide": "bottom" },
+    { "id": "c_cqe", "from": "udma_hw", "to": "sync", "label": "CQE 写入", "fromSide": "right", "toSide": "top" },
+    { "id": "c_poll", "from": "dev_exec", "to": "sync", "label": "Drain", "fromSide": "right", "toSide": "left" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "线程模型",
+      "items": [
+        "控制面：主线程串行",
+        "数据面：transfer_pool 分派",
+        "新增面：kernel 内联，零 host 介入"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "通信与同步",
+      "items": [
+        "URMA：64B WQE 直写 sqVA",
+        "UBMem：GetPtr 后直接访存",
+        "Drain 阻塞排空 + 强序保序"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "并发与隔离",
+      "items": [
+        "WQ head/tail 由 AIV 自维护",
+        "多 core 共享 WQ 按核分片",
+        "kernel 只读 channel 指针快照"
+      ]
+    }
+  ]
+}

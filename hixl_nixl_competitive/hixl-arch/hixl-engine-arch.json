@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "hixl HixlEngine 架构 · 控制面 / 数据面",
+    "locale": "zh-CN",
+    "output": "hixl-engine-arch.html",
+    "quality_profile": "showcase",
+    "viewBox": [1360, 800],
+    "views": [
+      { "id": "ctrl-path", "label": "控制面路径", "focus": ["app", "api", "factory", "engine", "cs", "ctrl", "proxy", "hcomm"], "note": "初始化、内存注册、建链与端点协商经控制面抵达 hcomm。" },
+      { "id": "data-path", "label": "数据面路径", "focus": ["app", "api", "factory", "engine", "cs", "data", "kernel"], "note": "BatchPut/Get 沿数据面经 TransferPool 下发 AICPU 算子。" }
+    ]
+  },
+  "components": [
+    { "id": "app", "type": "external", "label": "应用层", "sublabel": "LLM 推理 / DataDist", "pos": [10, 400], "size": [120, 64] },
+    { "id": "api", "type": "frontend", "label": "hixl API", "sublabel": "hixl.h · hixl_cs.h", "pos": [190, 400], "size": [140, 64] },
+    { "id": "factory", "type": "backend", "label": "引擎工厂", "sublabel": "EngineFactory", "tag": "短路判定", "pos": [400, 400], "size": [150, 70] },
+    { "id": "engine", "type": "backend", "label": "HixlEngine", "sublabel": "ClientManager + Handlers", "pos": [620, 400], "size": [160, 70] },
+    { "id": "cs", "type": "backend", "label": "CS 层", "sublabel": "CSServer / CSClient", "pos": [850, 400], "size": [150, 64] },
+    { "id": "ctrl", "type": "backend", "label": "控制面", "sublabel": "Endpoint · MemStore · MsgHandler", "tag": "TCP 握手", "pos": [560, 110], "size": [230, 110] },
+    { "id": "data", "type": "backend", "label": "数据面", "sublabel": "TransferPool / LoadKernel", "tag": "AICPU / CPU 双驱动", "pos": [560, 620], "size": [230, 110] },
+    { "id": "proxy", "type": "cloud", "label": "驱动代理层", "sublabel": "dcmi · dsmi · hccp · hcomm", "pos": [900, 110], "size": [180, 110] },
+    { "id": "kernel", "type": "backend", "label": "设备算子", "sublabel": "hixl_batch_transfer", "tag": "AICPU 算子", "pos": [900, 620], "size": [180, 110] },
+    { "id": "hcomm", "type": "external", "label": "hcomm", "sublabel": "Channel / URMA 承载层", "tag": "仓外依赖", "pos": [1190, 110], "size": [150, 110] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "hixl 仓 · src/hixl", "wraps": ["api", "factory", "engine", "cs", "ctrl", "data", "proxy", "kernel"] },
+    { "kind": "region", "label": "控制面（建链 / 内存管理）", "wraps": ["ctrl"] },
+    { "kind": "region", "label": "数据面（transfer 执行）", "wraps": ["data", "kernel"] }
+  ],
+  "connections": [
+    { "id": "app-api", "from": "app", "to": "api", "label": "API 调用" },
+    { "id": "api-factory", "from": "api", "to": "factory", "label": "Initialize" },
+    { "id": "factory-engine", "from": "factory", "to": "engine", "label": "选中 HixlEngine", "variant": "emphasis", "labelDy": -29 },
+    { "id": "engine-cs", "from": "engine", "to": "cs", "label": "委托" },
+    { "id": "cs-ctrl", "from": "cs", "to": "ctrl", "label": "建链 / 内存注册", "fromSide": "top", "toSide": "bottom" },
+    { "id": "cs-data", "from": "cs", "to": "data", "label": "BatchPut / BatchGet", "variant": "emphasis", "fromSide": "bottom", "toSide": "top" },
+    { "id": "ctrl-proxy", "from": "ctrl", "to": "proxy", "label": "EID / 端点发现" },
+    { "id": "data-kernel", "from": "data", "to": "kernel", "label": "下发 AICPU 算子" },
+    { "id": "proxy-hcomm", "from": "proxy", "to": "hcomm", "label": "URMA / Channel" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "引擎选择判定链 · EngineFactory",
+      "items": [
+        "EnableFabricMem=true → FabricMemEngine",
+        "LocalCommRes v1.3 → HixlEngine；老版本 → CommEngine",
+        "protocol_desc 已配置 / SocType==kV5(A5) → HixlEngine",
+        "其余兜底 CommEngine；进程级单选，短路判定先命中先得",
+        "源码：src/hixl/engine/engine_factory.cc"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "控制面 · 建链与内存管理",
+      "items": [
+        "EndpointMatcher 规则序：同实例 UB组→HCCS→UBOE→UBG→RoCE-dev→RoCE-host；跨实例 UBOE→UBG→RoCE-dev→RoCE-host",
+        "8 种 Channel 协议：UB-D2D/H2D/D2H/H2H、UBOE、UBG、HCCS、RoCE",
+        "HixlMemStore（隶属 HixlCSClient）：内存区间登记 + 访问鉴权 + host 地址换算",
+        "建链握手走 TCP CtrlMsgPlugin，交换 endpoint 与内存描述",
+        "源码：engine/endpoint_matcher.cc · cs/hixl_mem_store.h"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "数据面 · 传输执行",
+      "items": [
+        "设备端点 → AICPU 驱动 URMA：batch_get/put 算子下发 slot stream，类 GDA",
+        "主机端点 → CPU 驱动 URMA：主机线程 ReadNbi/WriteNbi 直驱，类 GDR",
+        "TransferPool 槽位：ctx + stream + thread + notify",
+        "完成机制：设备 notify 等待 / host flag 轮询",
+        "源码：cs/transfer_pool.cc · cs/load_kernel.cc · ops/hixl_kernel"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "hcomm 依赖",
+      "items": [
+        "HcommProxy 封装内存注册与批搬移（ReadNbi/WriteNbiOnThread）",
+        "Channel / URMA 承载层：hixl 的协议端点架于其上",
+        "A5 物理数据面即 NPU RoCE（kInterconTypeRoceOverNpu，driver 默认）",
+        "源码：hixl/src/hixl/proxy/hcomm · m:/commlib/hcomm"
+      ]
+    }
+  ]
+}

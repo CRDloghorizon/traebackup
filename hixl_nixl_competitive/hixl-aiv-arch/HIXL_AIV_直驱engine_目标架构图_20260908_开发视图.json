@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "HIXL AIV 直驱 Engine — 开发视图",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "viewBox": [1330, 620]
+  },
+  "components": [
+    { "id": "api_host", "type": "backend", "label": "hixl/include/hixl", "sublabel": "hixl.h · types（复用）", "pos": [30, 120], "size": [200, 90] },
+    { "id": "cs_mod", "type": "backend", "label": "hixl/src/hixl/cs", "sublabel": "cs_client · channel 指针导出（内部）", "pos": [380, 120], "size": [200, 90] },
+    { "id": "channels", "type": "backend", "label": "channels/aiv（已建）", "sublabel": "urma / ub_mem channel", "pos": [730, 120], "size": [200, 90] },
+    { "id": "uplatform", "type": "backend", "label": "unified_platform", "sublabel": "urma_direct · dev_ub_conn", "pos": [1080, 120], "size": [200, 90] },
+
+    { "id": "ops_mod", "type": "backend", "label": "hixl/src/ops", "sublabel": "batch 算子 · AICPU 参照", "pos": [30, 300], "size": [200, 90] },
+    { "id": "api_dev", "type": "backend", "label": "include/hixl/aiv（新增）", "sublabel": "hixl_dev_api.h / hixl_dev_simt.h", "pos": [380, 300], "size": [200, 90] },
+    { "id": "entity", "type": "database", "label": "pkg_inc/hcomm", "sublabel": "ChannelEntity 定义", "pos": [730, 300], "size": [200, 90] },
+
+    { "id": "prim", "type": "backend", "label": "primitives/aiv（新建）", "sublabel": "WQE 组装 · CQE 处理", "pos": [380, 480], "size": [200, 90] },
+    { "id": "fw", "type": "backend", "label": "framework/aiv", "sublabel": "aiv_ins · aiv_mc2", "pos": [730, 480], "size": [200, 90] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "hixl 仓（复用 + 新增）", "wraps": ["api_host", "cs_mod", "ops_mod", "api_dev"] },
+    { "kind": "region", "label": "hcomm 仓 · 已建设施", "wraps": ["channels", "uplatform", "entity", "fw"] },
+    { "kind": "region", "label": "新建 · AIV kernel 执行体", "wraps": ["prim"] }
+  ],
+  "connections": [
+    { "id": "c_impl", "from": "api_host", "to": "cs_mod", "label": "API 实现", "fromSide": "right", "toSide": "left" },
+    { "id": "c_alloc", "from": "cs_mod", "to": "channels", "label": "ThreadAlloc", "fromSide": "right", "toSide": "left" },
+    { "id": "c_jetty", "from": "channels", "to": "uplatform", "label": "jetty · WQ info", "fromSide": "right", "toSide": "left" },
+    { "id": "c_ent", "from": "channels", "to": "entity", "label": "Entity 下发", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "c_decl", "from": "api_dev", "to": "prim", "label": "device 声明", "fromSide": "bottom", "toSide": "top", "labelDy": 24 },
+    { "id": "c_ref", "from": "ops_mod", "to": "prim", "label": "算子模式参照", "fromSide": "bottom", "toSide": "left" },
+    { "id": "c_fw", "from": "prim", "to": "fw", "label": "ins · mc2", "fromSide": "right", "toSide": "left" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "开发规范与优先级",
+      "items": [
+        "命名 hixlDev*，设备头 .h · hcomm 风格",
+        "错误码沿用 hixlStatus / HCCL_E_*",
+        "P0 可行性 → P1 执行体 → P2/P3 联调"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "编译与构建（CANN ≥ 7.0）",
+      "items": [
+        "CMake ≥ 3.16 + CCE 编译设备 .h",
+        "kernel 侧仅头文件依赖",
+        "复用 hcomm pkg_inc 公共头"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "兼容性约束",
+      "items": [
+        "不改 hixl.h 既有 17 个 API 语义",
+        "channel 层 NOT_SUPPORT 返回保持",
+        "AICPU 与 AIV 路径并行共存"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "HIXL AIV 直驱 Engine — 逻辑视图",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "viewBox": [1280, 690]
+  },
+  "components": [
+    { "id": "host_api", "type": "backend", "label": "HIXL Host API", "sublabel": "Init · RegMem · Connect（复用）", "pos": [30, 110], "size": [190, 90] },
+    { "id": "host_export", "type": "backend", "label": "channel 指针导出（内部路径）", "sublabel": "channel 指针随算子参数下发（内部）", "pos": [30, 300], "size": [190, 90] },
+
+    { "id": "res_urma", "type": "backend", "label": "AivUrmaChannel / Transport", "sublabel": "SqContext · WQ/CQ · token", "pos": [380, 110], "size": [190, 90] },
+    { "id": "res_ubmem", "type": "backend", "label": "AivUbMemChannel / Transport", "sublabel": "IPC 注册 · 远端映射窗口", "pos": [380, 300], "size": [190, 90] },
+    { "id": "slab", "type": "database", "label": "ChannelEntity · slab", "sublabel": "channel 指针 = device 指针", "pos": [700, 200], "size": [190, 110] },
+
+    { "id": "userkernel", "type": "frontend", "label": "用户 AIV Kernel", "sublabel": "Ascend C 算子 · 通算融合", "pos": [900, 40], "size": [340, 90] },
+    { "id": "devapi_urma", "type": "backend", "label": "Device API · URMA 直驱", "sublabel": "DevPut · DevGet · Drain", "pos": [900, 180], "size": [160, 110] },
+    { "id": "devapi_ubmem", "type": "backend", "label": "Device API · UBMem 直访", "sublabel": "GetPtr · 直访轮询", "pos": [1090, 180], "size": [160, 110] },
+
+    { "id": "npu_udma", "type": "external", "label": "UDMA 引擎", "sublabel": "SQ · CQ · doorbell", "pos": [900, 340], "size": [160, 60] },
+    { "id": "ubnet", "type": "cloud", "label": "UB 网络", "sublabel": "scale-up 域 · 超节点内", "pos": [900, 460], "size": [160, 60] },
+    { "id": "peer", "type": "external", "label": "对端 NPU", "sublabel": "token 寻址 · IPC 窗口", "pos": [900, 570], "size": [160, 80] },
+    { "id": "rocenet", "type": "cloud", "label": "RoCE 网络", "sublabel": "scale-out 域 · 跨节点", "pos": [640, 430], "size": [190, 70] }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "Host 控制面（复用 + 新增）", "wraps": ["host_api", "host_export"] },
+    { "kind": "region", "label": "hcomm AIV 资源层（已建）", "wraps": ["res_urma", "res_ubmem", "slab"] },
+    { "kind": "region", "label": "Device 侧 · AIV Kernel（新建）", "wraps": ["userkernel", "devapi_urma", "devapi_ubmem"] },
+    { "kind": "region", "label": "Scale-up 域 · AIV URMA 承载", "wraps": ["npu_udma", "ubnet", "peer"], "pad": 14 },
+    { "kind": "region", "label": "Scale-out 域 · RoCE", "wraps": ["rocenet"] }
+  ],
+  "connections": [
+    { "id": "c_export", "from": "host_api", "to": "host_export", "fromSide": "bottom", "toSide": "top" },
+    { "id": "c_conn", "from": "host_api", "to": "res_urma", "label": "Connect · jetty", "fromSide": "right", "toSide": "left" },
+    { "id": "c_ipc", "from": "host_export", "to": "res_ubmem", "label": "RegisterMem", "fromSide": "right", "toSide": "left" },
+    { "id": "c_sq_ent", "from": "res_urma", "to": "slab", "label": "WQ/CQ 实体", "fromSide": "bottom", "toSide": "left" },
+    { "id": "c_ipc_ent", "from": "res_ubmem", "to": "slab", "label": "IPC 窗口实体", "fromSide": "right", "toSide": "left" },
+    { "id": "c_handle", "from": "slab", "to": "userkernel", "label": "channel 指针下发", "fromSide": "top", "toSide": "left", "labelAt": [800, 78] },
+    { "id": "c_k_urma", "from": "userkernel", "to": "devapi_urma", "label": "hixlDevPut / DevGet", "variant": "emphasis", "fromSide": "bottom", "toSide": "top", "labelAt": [980, 148] },
+    { "id": "c_k_ubmem", "from": "userkernel", "to": "devapi_ubmem", "label": "hixlDevGetPtr", "variant": "emphasis", "fromSide": "bottom", "toSide": "top", "labelAt": [1170, 148] },
+    { "id": "c_wqe", "from": "devapi_urma", "to": "npu_udma", "label": "写 WQE + 敲 doorbell", "variant": "emphasis", "fromSide": "bottom", "toSide": "top", "labelAt": [980, 304] },
+    { "id": "c_nic", "from": "npu_udma", "to": "ubnet", "label": "UB 报文", "fromSide": "bottom", "toSide": "top", "labelAt": [980, 423] },
+    { "id": "c_net", "from": "ubnet", "to": "peer", "label": "单边写 · token+rmtEid", "fromSide": "bottom", "toSide": "top", "labelAt": [980, 538] },
+    { "id": "c_ipc_peer", "from": "devapi_ubmem", "to": "peer", "label": "映射窗口直访", "variant": "dashed", "fromSide": "bottom", "toSide": "right", "labelAt": [1170, 440] }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "URMA 直驱 API 契约",
+      "items": [
+        "hixlDevPut / DevGet 单边读写",
+        "hixlDevCommit（DEFER）攒批",
+        "hixlDevDrain 完成排空"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "UBMem 直访 API 契约",
+      "items": [
+        "hixlDevGetPtr(remoteIdx) → GM 指针",
+        "对端 flag 直访轮询同步",
+        "零 WQE 零 doorbell，访存即通信"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "关键机制与兼容性",
+      "items": [
+        "channel 指针 = ChannelEntity 的 HBM device 指针",
+        "单边写：token + rmtEid 寻址",
+        "复用 RegMem / Connect，语义不变"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "网络分层约束",
+      "items": [
+        "AIV URMA 直驱仅覆盖 scale-up 域",
+        "scale-out 跨节点由 RoCE 分层承载",
+        "直驱 WQE 路径不跨网络分层"
+      ]
+    }
+  ]
+}
