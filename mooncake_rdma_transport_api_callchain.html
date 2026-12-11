@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mooncake RDMA Transport — API 与完整调用链</title>
+<style>
+:root{
+  --bg:#f6f8fb; --panel:#ffffff; --ink:#1d2733; --muted:#5c6b7c; --line:#dde5ee;
+  --brand:#1f4e79; --brand2:#2f74b5; --accent:#0f766e; --warn:#b45309; --danger:#b91c1c;
+  --code-bg:#eef3f8; --row-alt:#f9fbfd; --shadow:0 1px 2px rgba(16,32,52,.06),0 8px 24px rgba(16,32,52,.05);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC","Microsoft YaHei",sans-serif;
+}
+a{color:var(--brand2); text-decoration:none}
+a:hover{text-decoration:underline}
+code,.mono{font-family:"Cascadia Code",Consolas,"SFMono-Regular",Menlo,monospace; font-size:12.5px}
+code{background:var(--code-bg); padding:1px 5px; border-radius:4px; color:#123}
+
+.layout{display:grid; grid-template-columns:290px minmax(0,1fr); min-height:100vh}
+aside{
+  position:sticky; top:0; height:100vh; overflow-y:auto;
+  background:linear-gradient(180deg,#12324f 0%,#173d5e 55%,#1a4569 100%);
+  color:#dbe7f3; padding:26px 18px 40px;
+}
+aside h1{font-size:16px; line-height:1.35; margin:0 0 6px; color:#fff; letter-spacing:.2px}
+aside .sub{font-size:11.5px; color:#9fb8cf; margin-bottom:18px}
+aside .grp{font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:#7fa3c4; margin:18px 0 6px}
+aside a{display:block; color:#d6e6f5; font-size:13px; padding:3px 8px; border-radius:6px; border-left:2px solid transparent}
+aside a:hover{background:rgba(255,255,255,.08); text-decoration:none; border-left-color:#7cc4ff}
+main{padding:34px 46px 90px; max-width:1220px}
+
+header.hero{
+  background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:28px 32px;
+  box-shadow:var(--shadow); margin-bottom:26px;
+}
+header.hero h1{margin:0 0 8px; font-size:27px; color:var(--brand); letter-spacing:-.2px}
+header.hero p{margin:4px 0; color:var(--muted); font-size:13.5px}
+.hero-meta{display:flex; flex-wrap:wrap; gap:8px; margin-top:14px}
+.pill{font-size:11.5px; padding:3px 10px; border-radius:999px; background:#e8f1fa; color:#24557f; border:1px solid #cfe2f3}
+.pill.g{background:#e7f5f2; color:#0f5f57; border-color:#c6e8e2}
+.pill.o{background:#fff4e6; color:#8a4b0f; border-color:#f3d9b7}
+
+section{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:26px 30px; margin-bottom:22px; box-shadow:var(--shadow); overflow-x:auto}
+h2{font-size:21px; margin:0 0 14px; color:var(--brand); padding-bottom:10px; border-bottom:1px solid var(--line)}
+h3{font-size:16.5px; margin:26px 0 10px; color:#244b6d}
+h4{font-size:14px; margin:18px 0 8px; color:#2d5a80}
+p{margin:8px 0}
+ul,ol{margin:8px 0 8px 22px; padding:0}
+li{margin:3px 0}
+.small{font-size:12.5px; color:var(--muted)}
+.note{background:#f0f7ff; border-left:4px solid var(--brand2); padding:10px 14px; border-radius:0 8px 8px 0; margin:12px 0; font-size:13px}
+.warnbox{background:#fff7ed; border-left:4px solid var(--warn); padding:10px 14px; border-radius:0 8px 8px 0; margin:12px 0; font-size:13px}
+.dangerbox{background:#fef2f2; border-left:4px solid var(--danger); padding:10px 14px; border-radius:0 8px 8px 0; margin:12px 0; font-size:13px}
+
+table{width:100%; border-collapse:collapse; margin:12px 0; font-size:13px; table-layout:auto}
+th,td{border:1px solid var(--line); padding:7px 10px; vertical-align:top; text-align:left}
+th{background:#eef4fa; color:#22445f; font-weight:600; font-size:12.5px; white-space:nowrap}
+tbody tr:nth-child(even){background:var(--row-alt)}
+td code{white-space:nowrap}
+td .sig{font-family:"Cascadia Code",Consolas,monospace; font-size:12px; color:#123; white-space:normal; word-break:break-word}
+.ref{font-family:Consolas,monospace; font-size:11.5px; color:#1a5f9e; background:#eaf3fb; padding:1px 6px; border-radius:5px; border:1px solid #d4e6f5; white-space:nowrap}
+.ref:hover{background:#dcecfb; text-decoration:none}
+
+.diagram{display:flex; flex-direction:column; gap:10px; margin:16px 0; padding:18px; background:#fbfdff; border:1px dashed #c9d9e8; border-radius:10px}
+.drow{display:flex; align-items:stretch; gap:10px; flex-wrap:wrap}
+.box{flex:1 1 170px; min-width:150px; background:#fff; border:1px solid #c7d8e8; border-radius:8px; padding:10px 12px; font-size:12.5px}
+.box b{display:block; color:#17456b; font-size:13px; margin-bottom:3px}
+.box span{color:var(--muted)}
+.box.hi{border-color:#7fb3d9; background:#f3f9ff}
+.box.ext{border-style:dashed; background:#fafafa}
+.arrow{align-self:center; color:#7a93a8; font-size:18px; padding:0 2px}
+.legend{font-size:11.5px; color:var(--muted)}
+
+.chain{counter-reset:step; margin:14px 0 4px; padding:0; list-style:none}
+.chain>li{position:relative; padding:9px 12px 9px 46px; margin:6px 0; border:1px solid var(--line); border-radius:8px; background:#fcfdff; font-size:13px}
+.chain>li::before{
+  counter-increment:step; content:counter(step);
+  position:absolute; left:12px; top:9px; width:22px; height:22px; border-radius:50%;
+  background:var(--brand); color:#fff; font-size:11.5px; font-weight:600; text-align:center; line-height:22px;
+}
+.chain>li b{color:#153f61}
+.chain .branch{display:block; margin-top:5px; color:var(--muted); font-size:12.5px}
+.chain .branch b{color:#8a4b0f}
+.chain-title{font-weight:700; color:#12324f; font-size:14px; margin:18px 0 4px; padding-left:2px}
+
+.kv{display:grid; grid-template-columns:max-content 1fr; gap:4px 16px; font-size:13px; margin:10px 0}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0}
+
+footer{color:var(--muted); font-size:12px; text-align:center; padding:10px 0 40px}
+
+@media (max-width:1000px){
+  .layout{grid-template-columns:1fr}
+  aside{position:relative; height:auto; max-height:none}
+  main{padding:22px 16px 60px}
+  section{padding:18px 16px}
+  header.hero{padding:20px}
+}
+@media print{
+  aside{display:none} .layout{display:block} main{padding:0; max-width:none}
+  section{box-shadow:none; break-inside:avoid-page} body{background:#fff}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside>
+  <h1>Mooncake RDMA Transport</h1>
+  <div class="sub">API 清单 · 完整调用链 · 代码定位</div>
+
+  <div class="grp">总览</div>
+  <a href="#overview">1. 架构与关键事实</a>
+  <a href="#files">2. 源码地图</a>
+  <a href="#data">3. 关键数据结构</a>
+
+  <div class="grp">API 参考</div>
+  <a href="#api-transport">4.1 RdmaTransport</a>
+  <a href="#api-context">4.2 RdmaContext</a>
+  <a href="#api-worker">4.3 WorkerPool</a>
+  <a href="#api-endpoint">4.4 RdmaEndPoint</a>
+  <a href="#api-store">4.5 EndpointStore</a>
+  <a href="#api-aux">4.6 辅助模块</a>
+
+  <div class="grp">完整调用链</div>
+  <a href="#chain-install">5.1 安装与初始化</a>
+  <a href="#chain-reg">5.2 内存注册</a>
+  <a href="#chain-unreg">5.3 内存注销</a>
+  <a href="#chain-submit">5.4 提交传输</a>
+  <a href="#chain-post">5.5 Worker 发送</a>
+  <a href="#chain-active">5.6 主动建连</a>
+  <a href="#chain-passive">5.7 被动建连</a>
+  <a href="#chain-complete">5.8 完成、重试与重派</a>
+  <a href="#chain-status">5.9 状态查询</a>
+  <a href="#chain-fault">5.10 故障、事件与恢复</a>
+  <a href="#chain-notify">5.11 Notify 旁路</a>
+  <a href="#chain-destroy">5.12 析构与资源回收</a>
+
+  <div class="grp">附录</div>
+  <a href="#states">6. 状态机与阈值</a>
+  <a href="#config">7. 配置项</a>
+  <a href="#errors">8. 错误与返回码</a>
+  <a href="#tips">9. 阅读与排查建议</a>
+</aside>
+
+<main>
+<header class="hero">
+  <h1>Mooncake RDMA Transport：API 与完整调用链</h1>
+  <p>覆盖 <code>mooncake-transfer-engine/src/transport/rdma_transport</code> 全部实现文件与相关头文件，向上追溯到 TransferEngine / MultiTransport，向下追到 verbs 调用。</p>
+  <p>文档内所有函数名均带源码位置链接，可直接在 IDE 中打开对应行。</p>
+  <div class="hero-meta">
+    <span class="pill">代码根目录：D:\commlib\Mooncake\mooncake-transfer-engine</span>
+    <span class="pill g">快照日期：2026-12-10</span>
+    <span class="pill o">行号基于当前工作区，代码变动后需同步</span>
+  </div>
+</header>
+
+<section id="overview">
+<h2>1. 架构与关键事实</h2>
+
+<p>RDMA transport 的资源分层非常严格，先记住这四个"一对一/一对多"关系，后面所有调用链都能对上：</p>
+<ul>
+  <li><b>每个本地 RNIC（HCA）一个 <code>RdmaContext</code></b>：持有 PD、CQ、完成通道、MR 表、EndpointStore 和 WorkerPool。</li>
+  <li><b>每个 <code>RdmaContext</code> 一个 <code>WorkerPool</code></b>：<code>workers_per_ctx</code> 个 posting/polling 工作线程 + 1 个 monitor 线程。</li>
+  <li><b>每个 (本地 RNIC, 对端 NIC path) 一个 <code>RdmaEndPoint</code></b>：内含 <code>num_qp_per_ep</code> 个 RC QP，是建连、QP 状态迁移和销毁的单位。</li>
+  <li><b>每个请求片段一个 <code>Slice</code></b>：承载 lkey/rkey、目标地址、重试次数、所属 task，是完成统计与重试的最小单位。</li>
+</ul>
+
+<div class="diagram">
+  <div class="drow">
+    <div class="box ext"><b>TransferEngine / TransferEngineImpl</b><span>公共 API 入口；batch 生命周期、注册/注销转发</span></div>
+    <div class="arrow">→</div>
+    <div class="box ext"><b>MultiTransport</b><span>按 target segment 选 transport；按 transport 分组提交</span></div>
+    <div class="arrow">→</div>
+    <div class="box hi"><b>RdmaTransport</b><span>协议实现：install、注册、submit、状态、握手回调</span></div>
+  </div>
+  <div class="drow">
+    <div class="box hi"><b>RdmaContext × N（每 HCA）</b><span>verbs 资源：PD / CQ / comp channel / epoll / MR / EndpointStore / WorkerPool</span></div>
+    <div class="arrow">→</div>
+    <div class="box"><b>WorkerPool</b><span>N 个 worker（post+poll）+ 1 个 monitor（异步事件、恢复、诊断）</span></div>
+    <div class="arrow">→</div>
+    <div class="box"><b>RdmaEndPoint × 每个 peer path</b><span>QP 数组、握手状态机、posted FIFO、notify QP</span></div>
+  </div>
+  <div class="drow">
+    <div class="box ext"><b>TransferMetadata</b><span>SegmentDesc 发布/拉取（devices、buffers、topology、rkey/lkey）</span></div>
+    <div class="arrow">⇄</div>
+    <div class="box ext"><b>Handshake RPC（TCP）</b><span>Connection / Metadata / Notify / Probe，交换 GID、LID、QP 号</span></div>
+    <div class="arrow">⇄</div>
+    <div class="box ext"><b>对端 RdmaTransport</b><span>onSetupRdmaConnections → setupConnectionsByPassive</span></div>
+  </div>
+  <div class="legend">实线框为 RDMA transport 内部对象；虚线框为跨模块依赖。箭头方向表示主要调用/数据方向。</div>
+</div>
+
+<h3>1.1 两条独立的"地址"通道</h3>
+<table>
+  <thead><tr><th>通道</th><th>承载内容</th><th>何时交换</th><th>代码位置</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>SegmentDesc（metadata 后端 / P2P 拉取）</td>
+      <td><code>devices[].{name,lid,gid}</code>、<code>buffers[].{addr,length,lkey[],rkey[]}</code>、topology</td>
+      <td>install、每次内存注册/注销、GID 变化、拓扑变化</td>
+      <td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L617-L670">transfer_metadata.cpp:617</a></td>
+    </tr>
+    <tr>
+      <td>HandshakeDesc（TCP RPC）</td>
+      <td><code>local_nic_path / peer_nic_path / local_gid / local_lid / qp_num[] / notify_qp_num / auto_gid_reprobe_from / ready_ack</code></td>
+      <td>首次建连、重建连、ready ACK、notify QP 协商</td>
+      <td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L49-L63">rdma_endpoint.cpp:49</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="note">
+<b>路由键不是 IP，而是 NIC path</b>：<code>peer_nic_path = server_name@hca_name</code>（例如 <code>192.168.3.76:15365@mlx5_3</code>）。它由 <code>SegmentDesc::internedNicPath()</code> 预生成，是端点表、worker 分片、rail 健康状态的统一 key。EID/GID 只用于 QP 的 <code>dgid/sgid</code>。
+</div>
+
+<h3>1.2 三条线程模型</h3>
+<ul>
+  <li><b>提交线程</b>（调用方）：<code>submitTransfer</code> 只做选路、切 Slice、入队，不做阻塞式 IO。</li>
+  <li><b>worker 线程</b>：每个线程负责固定的 CQ 与一批 peer path；<code>performPostSend</code> + <code>performPollCq</code> 循环。主动建连的 TCP RPC 通过 <code>ActiveEndpointSetupExecutor</code> 异步化，等待期间继续轮询 CQ。</li>
+  <li><b>monitor 线程</b>：<code>epoll_wait</code> 异步事件、1 Hz 回收/清理、CQ 超时诊断、GID/拓扑恢复探测。</li>
+</ul>
+</section>
+
+<section id="files">
+<h2>2. 源码地图</h2>
+<table>
+  <thead><tr><th>文件</th><th>角色</th><th>关键内容</th></tr></thead>
+  <tbody>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_transport.h">rdma_transport.h</a></td><td>协议入口类声明</td><td>公共 API、静态选路 API、注册/注销、握手回调、成员状态</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp">rdma_transport.cpp</a></td><td>协议实现</td><td>install、MR 注册/注销、submit、状态、onSetupRdmaConnections、设备选择</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_context.h">rdma_context.h</a></td><td>每 NIC 资源类声明</td><td>PD/CQ/MR/EndpointStore/WorkerPool、GID 选择、端点生命周期锁</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp">rdma_context.cpp</a></td><td>verbs 资源实现</td><td>construct/deconstruct、openRdmaDevice、MR、端点管理、GID 刷新、CQ poll</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/worker_pool.h">worker_pool.h</a></td><td>worker 线程池声明</td><td>队列、pending setup/redispatch、rail/breaker 状态、异步 setup executor</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp">worker_pool.cpp</a></td><td>数据面主循环</td><td>post、poll、完成处理、重派、本地切换、事件与恢复、monitor</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_endpoint.h">rdma_endpoint.h</a></td><td>端点声明</td><td>状态机、QP、notify、握手、两阶段销毁</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp">rdma_endpoint.cpp</a></td><td>QP 与握手实现</td><td>RESET/INIT/RTR/RTS、ready ACK、WR 构造与 post、notify</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/endpoint_store.h">endpoint_store.h</a></td><td>端点缓存接口</td><td>FIFO / SIEVE 两种淘汰策略、waiting list、两阶段回收</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp">endpoint_store.cpp</a></td><td>端点缓存实现</td><td>get/insert/delete/evict/reclaim/destroyQPs</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_gid_probe.h">rdma_gid_probe.h</a></td><td>GID 候选与自动切换</td><td>候选分类/排序、PeerAutoGidStateTable、数据面失败推进</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_posted_fifo.h">rdma_posted_fifo.h</a></td><td>信号合并</td><td>每 k 个 WR  signaled、FIFO 回收 unsignaled 前缀</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_batch_cache.h">rdma_batch_cache.h</a></td><td>选路缓存</td><td>同一 MR 内连续 slice 复用 device 选择</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/connect_pause_tracker.h">connect_pause_tracker.h</a></td><td>主动重连熔断</td><td>按 peer server name 暂停重连</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/cq_timeout_diagnostic.h">cq_timeout_diagnostic.h</a></td><td>CQ 卡死诊断</td><td>poll 间隔、无进展时长、上报节流</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/data_direct_topology.cpp">data_direct_topology.cpp</a></td><td>Data Direct 配对</td><td>NIC 与 GPU 的 PCI root 匹配</td></tr>
+    <tr><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/data_direct_topology.h">data_direct_topology.h</a></td><td>配对查询声明</td><td>firstPciRootSegment / pciSysfsRoot / dataDirectSysfsRoot</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="data">
+<h2>3. 关键数据结构</h2>
+
+<h3>3.1 SegmentDesc / BufferDesc / DeviceDesc（元数据面）</h3>
+<p>定义在 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transfer_metadata.h#L59-L186">transfer_metadata.h:59</a>。RDMA 只使用其中一部分字段：</p>
+<table>
+  <thead><tr><th>字段</th><th>RDMA 语义</th><th>写入点 / 读取点</th></tr></thead>
+  <tbody>
+    <tr><td><code>SegmentDesc::name</code></td><td>TCP 可达的 <code>ip:port</code>，P2P 模式下也是 RPC 地址来源</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1631">rdma_transport.cpp:1631</a></td></tr>
+    <tr><td><code>SegmentDesc::rdma_server_name</code></td><td>双网卡时 NIC path 使用的 RDMA 可达地址（<code>MC_RDMA_BIND_ADDRESS</code>）</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1634-L1635">rdma_transport.cpp:1634</a></td></tr>
+    <tr><td><code>devices[].name / lid / gid</code></td><td>HCA 名、IB LID、RoCE/IB GID（字符串 <code>xx:xx:...:xx</code>）</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1643-L1649">rdma_transport.cpp:1643</a></td></tr>
+    <tr><td><code>buffers[].lkey[] / rkey[]</code></td><td>按 <code>context_list_</code> 槽位索引的本地/远端 MR key；零值表示该 HCA 未注册</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1040-L1048">rdma_transport.cpp:1040</a></td></tr>
+    <tr><td><code>allocation topology</code></td><td>GPU/NUMA → HCA 亲和矩阵，决定选哪块 RNIC</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1650">rdma_transport.cpp:1650</a></td></tr>
+    <tr><td><code>interned_nic_paths</code></td><td>发布后冻结的 NIC path 指针池，热路径零分配</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L1454-L1483">transfer_metadata.cpp:1454</a></td></tr>
+  </tbody>
+</table>
+
+<h3>3.2 Transport::Slice（数据面最小单位）</h3>
+<p>定义在 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/transport.h#L182-L340">transport.h:182</a>，RDMA 使用 union 中的 <code>rdma</code> 分支：</p>
+<table>
+  <thead><tr><th>字段</th><th>含义</th></tr></thead>
+  <tbody>
+    <tr><td><code>source_addr / length / opcode</code></td><td>本地源地址、片段长度、READ/WRITE</td></tr>
+    <tr><td><code>target_id / rdma.dest_addr / rdma.dest_rkey</code></td><td>目标 segment、远端偏移、远端 MR key</td></tr>
+    <tr><td><code>rdma.source_lkey</code></td><td>本端 MR key，由提交时选中的本地 device_id 决定</td></tr>
+    <tr><td><code>peerNicPath()</code></td><td>路由键；优先返回 interned 指针，避免字符串分配</td></tr>
+    <tr><td><code>rdma.retry_cnt / max_retry_cnt</code></td><td>重试计数与上限（默认 <code>MC_RETRY_CNT=9</code>）</td></tr>
+    <tr><td><code>rdma.endpoint / qp_depth / qp_index</code></td><td>POSTED 后由 QP 层填写，用于完成路径扣减深度与失败定位</td></tr>
+    <tr><td><code>rdma.auto_gid_token</code></td><td>GID 自动切换的一次性 token（endpoint_id + selection_epoch）</td></tr>
+    <tr><td><code>status</code></td><td>PENDING → POSTED → SUCCESS/FAILED；终态由 <code>markSuccess()/markFailed()</code> 发布</td></tr>
+  </tbody>
+</table>
+
+<h3>3.3 HandShakeDesc（建连面）</h3>
+<p>定义在 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transfer_metadata.h#L198-L230">transfer_metadata.h:198</a>，RDMA 实际使用字段：</p>
+<ul>
+  <li><code>local_nic_path</code> / <code>peer_nic_path</code>：双向路径校验，必须完全一致才接受。</li>
+  <li><code>local_gid</code> / <code>local_lid</code>：对端 QP 的 <code>dgid/dlid</code>；为空时回退查 SegmentDesc。</li>
+  <li><code>qp_num[]</code>：每 QP 的目标 QP 号，数量必须与本端 <code>qp_list_.size()</code> 相同。</li>
+  <li><code>notify_qp_num</code> / <code>notify_rq_depth</code>：原生 notify QP 协商。</li>
+  <li><code>auto_gid_reprobe_from</code>：要求对端从哪个 GID 开始重新扫描。</li>
+  <li><code>ready_ack</code> / <code>ready_ack_supported</code>：双方 QP 都到位后的第二次确认。</li>
+  <li><code>reply_msg</code>：非空即表示拒绝握手。</li>
+</ul>
+
+<h3>3.4 端点状态与计数器</h3>
+<table>
+  <thead><tr><th>结构</th><th>位置</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><code>RdmaEndPoint::Status</code></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_endpoint.h#L56-L64">rdma_endpoint.h:56</a></td><td>INITIALIZING / UNCONNECTED / CONNECTING / CONNECTED_WAIT_READY_ACK / CONNECTED / DESTROYING / DESTROYED</td></tr>
+    <tr><td><code>TransferTask</code> 计数</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/transport.h#L549-L613">transport.h:549</a></td><td><code>slice_count / success_slice_count / failed_slice_count / transferred_bytes</code>；状态查询靠这三者相等判定终态</td></tr>
+    <tr><td><code>BatchDesc</code></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/transport.h#L644">transport.h:644</a></td><td><code>task_list</code> 由所有 transport 共享；RDMA 只操作自己的 task</td></tr>
+    <tr><td><code>RdmaCq</code></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_context.h#L95-L108">rdma_context.h:95</a></td><td><code>native</code> + <code>outstanding</code>（作为 CQ 的 user_ctx 用于限流）</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="api-transport">
+<h2>4.1 RdmaTransport API</h2>
+<p>类声明：<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_transport.h#L46-L344">rdma_transport.h:46</a>。它是唯一被 MultiTransport 以 <code>"rdma"</code> 注册的协议实现。</p>
+
+<h3>生命周期与安装</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明 / 调用者</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">RdmaTransport()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L295-L315">cpp:295</a></td><td>探测 <code>IBV_ACCESS_RELAXED_ORDERING</code> 与 <code>ibv_reg_mr_iova2</code> 支持；由 <code>MultiTransport::installTransport</code> new 出来</td></tr>
+    <tr><td class="sig">~RdmaTransport()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L335-L348">cpp:335</a></td><td>停 notify 线程、移除本地段、清 KFD anchor、析构 context_list_</td></tr>
+    <tr><td class="sig">install(local_server_name, meta, topo)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L350-L410">cpp:350</a></td><td>RDMA 资源初始化 → 本地段描述符 → 握手守护 → 发布段；见 5.1</td></tr>
+    <tr><td class="sig">getName()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_transport.h#L68">h:68</a></td><td>返回 <code>"rdma"</code>，MultiTransport 的路由键</td></tr>
+    <tr><td class="sig">supportsBatchCompletionCounter / supportsParallelBatchSubmit / supportsGroupedScatter</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_transport.h#L70-L152">h:70</a></td><td>均为 true；影响 MultiTransport 的批量提交与完成计数路径</td></tr>
+    <tr><td class="sig">setNotifyEnabled(optional&lt;bool&gt;) / notifyEnabled()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_transport.h#L79-L82">h:79</a> / <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2238-L2240">cpp:2238</a></td><td>由 MultiTransport 在 install 前写入；决定是否创建 notify QP/CQ</td></tr>
+    <tr><td class="sig">initializeRdmaResources()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2341-L2399">cpp:2341</a></td><td>对 topology 的每个 HCA 建 RdmaContext；失败保留占位槽并 disableDevice；构建 local_nic_map</td></tr>
+    <tr><td class="sig">startHandshakeDaemon(name)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2401-L2409">cpp:2401</a></td><td>把 <code>onSetupRdmaConnections</code> 注册到 metadata 的 TCP 握手服务</td></tr>
+    <tr><td class="sig">allocateLocalSegmentID()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1627-L1654">cpp:1627</a></td><td>生成 <code>SegmentDesc</code>：name、rdma_server_name、devices(name/lid/gid)、topology</td></tr>
+    <tr><td class="sig">refreshLocalDeviceDesc(name, lid, gid)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1656-L1682">cpp:1656</a></td><td>GID 变化时更新 devices[] 并重新发布；失败回滚</td></tr>
+  </tbody>
+</table>
+
+<h3>内存注册与注销</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明 / 调用者</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">registerLocalMemory(addr, len, location, remote_accessible, update_metadata)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L511-L517">cpp:511</a></td><td>虚函数入口，转 <code>registerLocalMemoryInternal(..., force_sequential=false)</code></td></tr>
+    <tr><td class="sig">registerLocalMemoryInternal(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L519-L1233">cpp:519</a></td><td>权限位、NIC 选择、dma_buf 导出、按 <code>max_mr_size</code> 切块、逐 context 注册、构造 BufferDesc、发布</td></tr>
+    <tr><td class="sig">unregisterLocalMemory(addr, update_metadata)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1240-L1242">cpp:1240</a></td><td>转 <code>unregisterLocalMemoryInternal(addr, update, false, false)</code></td></tr>
+    <tr><td class="sig">unregisterLocalMemoryInternal(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1244-L1562">cpp:1244</a></td><td>先处理 pending republish，再按 chunk 移除元数据 → 释放 MR → 单次发布；失败记账以便重试</td></tr>
+    <tr><td class="sig">registerLocalMemoryBatch(list, location)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1684-L1730">cpp:1684</a></td><td>每个 buffer 内部串行注册（避免嵌套并行），最后统一发布一次</td></tr>
+    <tr><td class="sig">unregisterLocalMemoryBatch(addr_list)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1732-L1802">cpp:1732</a></td><td>成员 <code>defer_publish_to_caller=true</code>，最后统一发布</td></tr>
+    <tr><td class="sig">hasPendingDereg / lookupPendingRepublish / markPendingDereg / markPendingRepublish / clearPending</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L479-L509">cpp:479</a></td><td>注销失败的状态机：MR 未释放 vs 仅欠发布，两类重试路径严格分开</td></tr>
+    <tr><td class="sig">acquireKfdPinAnchor / releaseKfdPinAnchor</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1564-L1625">cpp:1564</a></td><td>AMD KFD 显存记账修正；每个分配持有一个 anchor pin</td></tr>
+    <tr><td class="sig">preTouchMemory(addr, len, ctx_idx)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L422-L477">cpp:422</a></td><td>多线程 touch 页，注册前触发缺页与 NUMA 归属</td></tr>
+    <tr><td class="sig">clearSkipRegistration(addr)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1234-L1238">cpp:1234</a></td><td>仅 HyLink 多协议构建；引擎释放注册时清除委托标记</td></tr>
+  </tbody>
+</table>
+
+<h3>传输与状态</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明 / 调用者</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">submitTransfer(batch_id, entries)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1804-L1830">cpp:1804</a></td><td>检查 batch 容量，构造 TransferTask，转 <code>submitTransferTaskWithSeal</code></td></tr>
+    <tr><td class="sig">submitTransferTaskWithSeal(task_list)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1832-L1838">cpp:1832</a></td><td>unseal → submit → seal，保证 completion latch 只发布一次</td></tr>
+    <tr><td class="sig">submitTransferTask(task_list)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1840-L2174">cpp:1840</a></td><td>选本地/远端 device、切 Slice、批量入 WorkerPool；见 5.4</td></tr>
+    <tr><td class="sig">getTransferStatus(batch, vector&lt;status&gt;)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2176-L2202">cpp:2176</a></td><td>批量状态：success+failed==slice_count 即终态</td></tr>
+    <tr><td class="sig">getTransferStatus(batch, task_id, status)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2204-L2231">cpp:2204</a></td><td>单任务状态；MultiTransport 在超时判定前调用它</td></tr>
+    <tr><td class="sig">getSegmentID(name)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2233-L2236">cpp:2233</a></td><td>转 metadata 查询，失败 -1</td></tr>
+    <tr><td class="sig">sendNativeNotify(peer, notify)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2242-L2280">cpp:2242</a></td><td>通过 notify QP 发送；先确保端点 ready，再 <code>sendNotification</code></td></tr>
+    <tr><td class="sig">onSetupRdmaConnections(peer_desc, local_desc)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2282-L2339">cpp:2282</a></td><td>被动握手回调；见 5.7</td></tr>
+    <tr><td class="sig">sendHandshake(peer_server, local_desc, peer_desc)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_transport.h#L176-L181">h:176</a></td><td>inline 转 <code>metadata_->sendHandshake</code>（TCP RPC）</td></tr>
+  </tbody>
+</table>
+
+<h3>选路与校验（静态 API）</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">selectDevice(desc, offset, len, [hint], buffer_id, device_id, retry, hint_buffer, hint_device)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2586-L2612">cpp:2586</a></td><td>按地址找到覆盖的 buffer，再按 topology 选 HCA；两个重载</td></tr>
+    <tr><td class="sig">selectDeviceByLocalHca(desc, ..., local_hca, ...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2595-L2604">cpp:2595</a></td><td><code>MC_ENABLE_HCA_PEER_AFFINITY</code> 时按本地 HCA 选对端 rail</td></tr>
+    <tr><td class="sig">selectDestinationNic(peer, offset, len, nic, ...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L88-L106">cpp:88</a></td><td><code>MC_RDMA_WRITE_PREFER_DEST_NIC</code>：WRITE 从对端 GPU 亲和 HCA 发起</td></tr>
+    <tr><td class="sig">selectDeviceImpl(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2503-L2567">cpp:2503</a></td><td>统一实现：buffer 覆盖检查、key 有效性、topology 轮转重试</td></tr>
+    <tr><td class="sig">hasValidLkey / hasValidRkey / hasValidKeys</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2569-L2584">cpp:2569</a></td><td>零 key（如 Data Direct 未配对 NIC）不可选</td></tr>
+    <tr><td class="sig">pickTopologyDevice(...) / topologyIndexToDeviceId(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2434-L2501">cpp:2434</a></td><td>对端 topology 索引与 devices 槽位可能错位，按名字解析</td></tr>
+    <tr><td class="sig">isSelectableRdmaBuffer(buffer)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2413-L2424">cpp:2413</a></td><td>多协议下只选 <code>protocol=="rdma"</code> 的 buffer</td></tr>
+    <tr><td class="sig">uniqueCoverageIndex / bytesUntilBufferEnd / resolveBufferLocation</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L108-L195">cpp:108</a></td><td>Slice 长度不得跨 MR 边界；地址→location 解析</td></tr>
+  </tbody>
+</table>
+
+<h3>内部辅助（匿名命名空间）</h3>
+<table>
+  <thead><tr><th>符号</th><th>位置</th><th>用途</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">getIbRelaxedOrderingMode</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L197-L211">cpp:197</a></td><td>解析 <code>MC_IB_PCI_RELAXED_ORDERING</code></td></tr>
+    <tr><td class="sig">deregKfdPinAnchor / kfdPinAnchorState / probeKfdPin</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L213-L290">cpp:213</a></td><td>AMD KFD pin 补偿与一次探测</td></tr>
+    <tr><td class="sig">recordClassicCongestionControlMode</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L318-L332">cpp:318</a></td><td>首个提交者决定拥塞控制模式；冲突标记 kConflict</td></tr>
+    <tr><td class="sig">notifyWorkerThread</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L412-L420">cpp:412</a></td><td>轮询各 context 的 notify CQ（只有开了原生 notify 才启动）</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="api-context">
+<h2>4.2 RdmaContext API</h2>
+<p>类声明：<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_context.h#L140-L450">rdma_context.h:140</a>。一个 context 绑定一块 RNIC，是 verbs 资源的唯一持有者。</p>
+
+<h3>构造与销毁</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">RdmaContext(engine, device_name)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L248-L265">cpp:248</a></td><td>进程级 <code>ibv_fork_init()</code> 只执行一次；初始化计数器</td></tr>
+    <tr><td class="sig">~RdmaContext()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L267-L269">cpp:267</a></td><td>有 context_ 时调用 <code>deconstruct()</code></td></tr>
+    <tr><td class="sig">construct(num_cq, num_comp_ch, port, gid_index, max_cqe, max_ep)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L271-L411">cpp:271</a></td><td>建 EndpointStore、开设备、PD、完成通道、epoll、CQ、notify CQ、WorkerPool；见 5.1</td></tr>
+    <tr><td class="sig">deconstruct()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L466-L556">cpp:466</a></td><td>严格顺序：worker_pool → QP → notify CQ → MR → CQ → comp channel → PD → 设备</td></tr>
+    <tr><td class="sig">openRdmaDevice(name, port, gid_index)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1488-L1786">cpp:1488</a></td><td>设备枚举、端口 ACTIVE 校验、GID 选择/校验、LID/MTU/速率缓存</td></tr>
+    <tr><td class="sig">joinNonblockingPollList(event_fd, data_fd)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1788-L1810">cpp:1788</a></td><td>把 async_fd / comp channel 设为 nonblock + EPOLLET 注册</td></tr>
+  </tbody>
+</table>
+
+<h3>内存注册</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">registerMemoryRegion(addr, len, access)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L957-L970">cpp:957</a></td><td>host 路径；转 4 参数版本（exp 为空）</td></tr>
+    <tr><td class="sig">registerMemoryRegion(addr, len, access, DmabufExport&amp;)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L943-L955">cpp:943</a></td><td>占位 context（pd 为空）直接返回 0；成功后插入 MR 表</td></tr>
+    <tr><td class="sig">registerMemoryRegionInternal(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L812-L916">cpp:812</a></td><td><code>ibv_reg_mr</code> / <code>ibv_reg_dmabuf_mr</code> / Data Direct；超 <code>max_mr_size</code> 直接报错</td></tr>
+    <tr><td class="sig">exportDmabuf(addr, len, out)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L558-L801">cpp:558</a></td><td>每个 buffer 只导出一次 dma_buf fd，所有 NIC 共享</td></tr>
+    <tr><td class="sig">closeDmabufExport(exp)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L803-L810">cpp:803</a></td><td>幂等关闭 fd；必须在所有 NIC 注册完成后调用</td></tr>
+    <tr><td class="sig">unregisterMemoryRegion(addr)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L972-L992">cpp:972</a></td><td>按“包含该地址”的 MR 查找并 <code>ibv_dereg_mr</code></td></tr>
+    <tr><td class="sig">rkey(addr) / lkey(addr)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1016-L1037">cpp:1016</a></td><td>注册后为 BufferDesc 采集 key；查不到返回 0</td></tr>
+    <tr><td class="sig">findMemoryRegionContaining(addr)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1039-L1059">cpp:1039</a></td><td>MR 表按起始地址排序，范围查找</td></tr>
+    <tr><td class="sig">preTouchMemory(addr, len)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L994-L1014">cpp:994</a></td><td>逐页写触发缺页，注册前完成 NUMA 落位</td></tr>
+    <tr><td class="sig">dataDirectPairedWith(exp)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L918-L941">cpp:918</a></td><td>NIC 的 Data Direct 功能与 GPU 是否同 PCI root</td></tr>
+  </tbody>
+</table>
+
+<h3>端点管理</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">endpoint(peer_nic_path)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1061-L1066">cpp:1061</a></td><td>按 peer 自动选 CQ 索引，转下一重载</td></tr>
+    <tr><td class="sig">endpoint(peer_nic_path, cq_index)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1068-L1094">cpp:1068</a></td><td>查 store；miss 时 <code>insertEndpoint</code> 创建并 construct QP，再 reclaim</td></tr>
+    <tr><td class="sig">findEndpoint(path) / getEndpointByPtr(ptr)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1096-L1105">cpp:1096</a></td><td>只查不建；事件路径用指针身份查找</td></tr>
+    <tr><td class="sig">deleteEndpoint(path) / deleteEndpointByPtr(ptr)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1111-L1130">cpp:1111</a></td><td>两阶段销毁；按指针删除时顺带按 peer server 暂停重连</td></tr>
+    <tr><td class="sig">pauseConnect / isConnectPaused / pruneConnectPause</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1132-L1148">cpp:1132</a></td><td><code>MC_CONN_PAUSE_TTL_MS</code> 熔断，key 是 peer server name</td></tr>
+    <tr><td class="sig">reclaimEndpoints / waitingListSize / disconnectAllEndpoints</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1107-L1162">cpp:1107</a></td><td>回收 waiting list、查询积压、批量断开（致命事件用）</td></tr>
+    <tr><td class="sig">lockEndpointLifecycle(path) / lockAllEndpointLifecycles()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1208-L1227">cpp:1208</a></td><td>按 peer 哈希到固定 mutex；post/passive setup/删除三方串行化</td></tr>
+  </tbody>
+</table>
+
+<h3>GID 与设备属性</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">gid() / gidSelection() / gidIndex()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1168-L1179">cpp:1168</a></td><td>当前 GID 快照（字符串 + index），加锁读</td></tr>
+    <tr><td class="sig">lid() / nicPath() / deviceName() / portNum()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1164-L1167">cpp:1164</a></td><td>NIC path 由 server_name + 设备名拼成</td></tr>
+    <tr><td class="sig">findBestGidIndex(...) / queryAutoGidCandidates()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1349-L1397">cpp:1349</a></td><td>自动 GID：按网络可达性/私有地址/overlay 分级排序</td></tr>
+    <tr><td class="sig">preparePeerGidSelection(path, advisory)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1383-L1397">cpp:1383</a></td><td>为某个 peer 取当前/下一个候选 GID，并产生 selection_epoch</td></tr>
+    <tr><td class="sig">requestPeerGidAdvance(path) / recordAutoGidCompletion(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1399-L1415">cpp:1399</a></td><td>数据面失败推进 / 成功确认；由 PeerAutoGidStateTable 驱动</td></tr>
+    <tr><td class="sig">rememberPeerAdvertisedGid(path, gid)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1412-L1415">cpp:1412</a></td><td>记录握手包里对端广告的 GID，用于重探提示</td></tr>
+    <tr><td class="sig">refreshCurrentGid(prev, next)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1417-L1474">cpp:1417</a></td><td>GID_CHANGE 后重查；变化则刷新段描述符并淘汰失效端点</td></tr>
+    <tr><td class="sig">queryPortState(state)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1476-L1486">cpp:1476</a></td><td>monitor 对事件失效的 context 做端口兜底轮询</td></tr>
+    <tr><td class="sig">activeMTU() / maxQpRdAtom() / maxQpInitRdAtom() / supportsRdmaAtomic()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_context.h#L318-L361">h:318</a></td><td>QP 配置来源；RD-atomic 深度按设备上限截断</td></tr>
+  </tbody>
+</table>
+
+<h3>队列与轮询</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">cq(i) / cqOutstandingCount(i) / cqCount()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1180-L1185">cpp:1180</a></td><td>CQ 与 outstanding 计数（CQ user_ctx 指向该计数）</td></tr>
+    <tr><td class="sig">postingThreadForPeer(path) / cqIndexForPostingThread(t) / cqIndexForPeer(path)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1186-L1207">cpp:1186</a></td><td>peer → worker → CQ 的稳定映射，保证同一 QP 只在固定线程 poll</td></tr>
+    <tr><td class="sig">poll(num, wc, cq_index)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1812-L1820">cpp:1812</a></td><td>直接 <code>ibv_poll_cq</code></td></tr>
+    <tr><td class="sig">submitPostSend(slice_list)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1822-L1825">cpp:1822</a></td><td>转 <code>worker_pool_->submitPostSend</code></td></tr>
+    <tr><td class="sig">trackPostedSlices / untrackPostedSlices</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1827-L1838">cpp:1827</a></td><td>调试用 posted 集合，供 CQ 卡死时打印卡住的 slice</td></tr>
+    <tr><td class="sig">compChannel() / compVector() / eventFd()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1229-L1236">cpp:1229</a></td><td>完成通道轮转与事件 fd</td></tr>
+    <tr><td class="sig">socketId()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L452-L464">cpp:452</a></td><td>读 <code>/sys/class/infiniband/&lt;dev&gt;/device/numa_node</code>，worker 绑核</td></tr>
+  </tbody>
+</table>
+
+<h3>Notify（原生通知）</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">registerNotifyQp / unregisterNotifyQp</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L413-L422">cpp:413</a></td><td>qp_num → weak_ptr&lt;RdmaEndPoint&gt; 路由表</td></tr>
+    <tr><td class="sig">pollNotificationCq()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L437-L450">cpp:437</a></td><td>独立 notify CQ；收到消息后 push 到 metadata</td></tr>
+    <tr><td class="sig">dispatchNotificationCompletion(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L424-L435">cpp:424</a></td><td>按 qp_num 找回端点；不在 notify_mutex_ 下取端点锁</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="api-worker">
+<h2>4.3 WorkerPool API</h2>
+<p>类声明：<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/worker_pool.h#L95-L289">worker_pool.h:95</a>。每个 RdmaContext 一个，负责该 NIC 上所有 peer path 的 post/poll 与故障处置。</p>
+
+<h3>提交与队列</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">WorkerPool(context, numa_socket_id)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L740-L768">cpp:740</a></td><td>启动 <code>workers_per_ctx</code> 个 worker + 1 个 monitor</td></tr>
+    <tr><td class="sig">~WorkerPool()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L812-L825">cpp:812</a></td><td>停线程；等待所有 pending setup/redispatch future，避免 RPC 持有已销毁资源</td></tr>
+    <tr><td class="sig">submitPostSend(slice_list)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L827-L989">cpp:827</a></td><td>远端 device 选择、dest_rkey、peer path、rail 检查；见 5.4</td></tr>
+    <tr><td class="sig">submitPreparedPostSend(slice_list)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1018-L1038">cpp:1018</a></td><td>本地 RNIC 切换专用：slice 已带 peer path 与新 lkey，直接入队</td></tr>
+    <tr><td class="sig">enqueuePreparedSlices / enqueueSlicesToOwner / enqueueSliceToOwner</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L778-L810">cpp:778</a></td><td>按 peer 的 owner worker 分片入队；唤醒 parked worker</td></tr>
+    <tr><td class="sig">postingThreadForPeer / cqIndexForPostingThread</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L770-L776">cpp:770</a></td><td>与 RdmaContext 的稳定映射保持一致</td></tr>
+    <tr><td class="sig">trackPostedSlices / untrackPostedSlices</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1101-L1119">cpp:1101</a></td><td>仅 <code>MC_TRACK_RDMA_POSTED_SLICES</code> 开启时记录</td></tr>
+  </tbody>
+</table>
+
+<h3>数据面主循环</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">transferWorker(thread_id)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2038-L2075">cpp:2038</a></td><td>空闲自旋 <code>MC_RDMA_WORKER_IDLE_SPIN_US</code> 后 park；否则 post + poll</td></tr>
+    <tr><td class="sig">performPostSend(thread_id)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1121-L1463">cpp:1121</a></td><td>收队列、收 pending setup、rail/pause 检查、建连、post；见 5.5</td></tr>
+    <tr><td class="sig">performPollCq(thread_id, defer_local_redispatch)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1465-L1568">cpp:1465</a></td><td>poll 本线程 CQ；FIFO 回收 unsignaled WR；更新指标与 outstanding</td></tr>
+    <tr><td class="sig">processCompletions(thread_id, wc_list, defer)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1570-L1736">cpp:1570</a></td><td>成功/失败分类、失败端点删除、本地失败切换、重派；见 5.8</td></tr>
+    <tr><td class="sig">redispatch(slice_list, thread_id, handoff, defer, metadata_ready)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1759-L1922">cpp:1759</a></td><td>远端重选 rail 或本地切换 RNIC；必要时异步刷新元数据</td></tr>
+    <tr><td class="sig">performPendingRedispatch(thread_id)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1924-L1959">cpp:1924</a></td><td>后台 <code>getSegmentDescByID(target, true)</code>，避免 worker 直接阻塞 RPC</td></tr>
+    <tr><td class="sig">tryHandoffToAnotherLocalWorker(slice)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1960-L2028">cpp:1960</a></td><td>换本地 HCA，保留远端 peer path，重新取 lkey 后入另一 context 的队列</td></tr>
+    <tr><td class="sig">hasOutstandingCq / shouldRetrySlice / isLocalWcFailure</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2030-L2036">cpp:2030</a></td><td>空闲判定、重试上限、哪些 WC 属于本地故障</td></tr>
+  </tbody>
+</table>
+
+<h3>异步建连辅助（匿名命名空间）</h3>
+<table>
+  <thead><tr><th>符号</th><th>位置</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">ActiveEndpointSetupResult / ActiveEndpointSetupExecutor</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L490-L641">cpp:490</a></td><td>8 线程固定池；把阻塞的握手 RPC 移出 worker 线程</td></tr>
+    <tr><td class="sig">setupEndpointByActiveOutsideLifecycleGate(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L654-L691">cpp:654</a></td><td>先释放 lifecycle 锁；等待 future 期间继续 drain CQ；返回后重新校验端点身份</td></tr>
+    <tr><td class="sig">consumeRpcResult / isHandshakeRpcFailure / setupHostOf</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L485-L652">cpp:485</a></td><td>异常转错误码、区分 RPC 失败、按 server 归并 setup</td></tr>
+    <tr><td class="sig">selectPeerDevice(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L693-L738">cpp:693</a></td><td>对端 buffer/device 选择 + rkey 有效性 + device 越界检查</td></tr>
+    <tr><td class="sig">resolveBufferLocation / sourceLocationOrUnknown</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L474-L488">cpp:474</a></td><td>调试日志用地址→location</td></tr>
+  </tbody>
+</table>
+
+<h3>健康状态与恢复</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">markRailFailed(path, immediate_pause)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2498-L2525">cpp:2498</a></td><td>5 次窗口内错误或立即暂停；暂停 <code>MC_RDMA_RAIL_PAUSE_SECONDS</code></td></tr>
+    <tr><td class="sig">isRailAvailable(path, health)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2527-L2556">cpp:2527</a></td><td>惰性清理过期暂停；paused_rail_count_ 为 0 时免锁快路径</td></tr>
+    <tr><td class="sig">markLocalContextFailure / markContextSuccess</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1040-L1067">cpp:1040</a></td><td>连续 32 批本地完成错误触发 context 熔断</td></tr>
+    <tr><td class="sig">tryReactivateContext / maybeReactivateContext / resetContextBreaker</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1069-L1099">cpp:1069</a></td><td>TTL 到期半开恢复；与物理事件恢复串行化</td></tr>
+    <tr><td class="sig">handleLocalFailure(path, endpoint)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2592-L2615">cpp:2592</a></td><td>删端点、停用 context、刷新拓扑发布</td></tr>
+    <tr><td class="sig">hasAvailablePeerRailAlternative(slice, failed_path)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2303-L2335">cpp:2303</a></td><td>是否还有可用对端 rail，以决定“换 peer”还是“换本地 NIC”</td></tr>
+    <tr><td class="sig">recordAutoGidDataPathFailure / Success</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1738-L1757">cpp:1738</a></td><td>RETRY_EXC_ERR 时触发 GID 推进/确认</td></tr>
+    <tr><td class="sig">refreshPublishedLocalTopology / refreshPublishedLocalGid</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2337-L2376">cpp:2337</a></td><td>禁用/恢复 HCA 后重发 topology；GID 变化后重发 devices</td></tr>
+  </tbody>
+</table>
+
+<h3>Monitor 线程</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">monitorWorker()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2378-L2496">cpp:2378</a></td><td>1 Hz 回收/清理/恢复 + CQ 超时诊断 + epoll 异步事件</td></tr>
+    <tr><td class="sig">doProcessContextEvents()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2077-L2138">cpp:2077</a></td><td>循环 <code>ibv_get_async_event</code>，一次 drain 所有事件</td></tr>
+    <tr><td class="sig">handleContextEvent(type, injected, event)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2148-L2212">cpp:2148</a></td><td>致命事件断所有端点；GID_CHANGE 刷新；PORT_ACTIVE 延迟恢复</td></tr>
+    <tr><td class="sig">scheduleContextRecovery / maybeActivateRecoveredContext / resumePausedContext</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2214-L2301">cpp:2214</a></td><td>30s 延迟探测，避免链路刚 up 就 RTR 失败</td></tr>
+    <tr><td class="sig">processContextEventForTest(type)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2140-L2146">cpp:2140</a></td><td>测试注入事件</td></tr>
+  </tbody>
+</table>
+</section>
+
+<section id="api-endpoint">
+<h2>4.4 RdmaEndPoint API</h2>
+<p>类声明：<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_endpoint.h#L54-L325">rdma_endpoint.h:54</a>。注意：头文件里已经写明它代表“本地 NIC1 ↔ 远端 NIC2 的全部 QP”。</p>
+
+<h3>构造 / 销毁</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">RdmaEndPoint(context)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L88-L98">cpp:88</a></td><td>分配 endpoint_id，状态 INITIALIZING</td></tr>
+    <tr><td class="sig">construct(cq, num_qp, max_sge, max_wr, max_inline)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L119-L173">cpp:119</a></td><td><code>ibv_create_qp</code> × N（RC，send/recv 同 CQ）；可选 notify QP</td></tr>
+    <tr><td class="sig">reconstruct()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L175-L206">cpp:175</a></td><td>QP 号必须换新（避免与半完成握手混淆）；先 deconstruct 再 construct</td></tr>
+    <tr><td class="sig">deconstruct() / deconstructLocked()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L208-L264">cpp:208</a></td><td>关 notify、扣减 cq_outstanding、<code>ibv_destroy_qp</code>、清深度表</td></tr>
+    <tr><td class="sig">beginDestroy() / beginDestroyLocked()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L268-L303">cpp:268</a></td><td>阶段一：active=false、DESTROYING、QP → ERR，让硬件 flush 在途 WR</td></tr>
+    <tr><td class="sig">finishDestroy()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L304-L372">cpp:304</a></td><td>阶段二：等 wr_depth 全 0 后真正销毁；30s 超时宁可泄漏也不 UAF</td></tr>
+    <tr><td class="sig">destroyQP()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L266">cpp:266</a></td><td>测试/兼容别名</td></tr>
+  </tbody>
+</table>
+
+<h3>握手</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">setPeerNicPath(path) / peerNicPath()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L374-L395">cpp:374</a></td><td>设置/读取路由键；设置时若已连接会先断开</td></tr>
+    <tr><td class="sig">setupConnectionsByActive()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L681-L1042">cpp:681</a></td><td>主动方完整状态机；见 5.6</td></tr>
+    <tr><td class="sig">setupConnectionsByPassive(peer_desc, local_desc)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1044-L1224">cpp:1044</a></td><td>被动方；填充本端 GID/LID/QP 号作为回复；见 5.7</td></tr>
+    <tr><td class="sig">doSetupConnection(peer_gid, peer_lid, peer_qp_list, local_gid_index, ...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1534-L1585">cpp:1534</a></td><td>校验 QP 数量、解析 GID、逐 QP 迁移、连接 notify QP</td></tr>
+    <tr><td class="sig">doSetupConnection(qp_index, peer_gid, peer_lid, peer_qp, local_gid_index, ...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1587-L1740">cpp:1587</a></td><td>RESET → INIT → RTR（dgid/sgid/dlid）→ RTS</td></tr>
+    <tr><td class="sig">sendReadyAck(peer_server, local_desc)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1284-L1303">cpp:1284</a></td><td>第二次握手（ready_ack=true），确认双方 QP 都已 RTS</td></tr>
+    <tr><td class="sig">readyAckTimedOut()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1277-L1282">cpp:1277</a></td><td>10s 未收到 ACK → worker 删除端点并重派</td></tr>
+    <tr><td class="sig">disconnect() / disconnectUnlocked() / resetConnection(reason)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1226-L1276">cpp:1226</a></td><td>未连接过则重建 QP；已连接过则进入销毁流程</td></tr>
+    <tr><td class="sig">parseGidString(gid_str, out)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1496-L1532">cpp:1496</a></td><td>解析 <code>xx:xx:...:xx</code> 为 <code>ibv_gid</code></td></tr>
+  </tbody>
+</table>
+
+<h3>数据面与完成</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">submitPostSend(slice_list, failed)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1348-L1485">cpp:1348</a></td><td>构造 SGE/WR 链、信号合并、<code>ibv_post_send</code>；见 5.5</td></tr>
+    <tr><td class="sig">submitPostSendLimited(..., max_count)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1344-L1346">cpp:1344</a></td><td>拥塞控制准入后限制本次提交数量</td></tr>
+    <tr><td class="sig">collectPostedCompletions(completed, out)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1322-L1335">cpp:1322</a></td><td>按 posting FIFO 回收被该 CQE 覆盖的 unsignaled 前缀</td></tr>
+    <tr><td class="sig">qpNum() / getQPNumber() / autoGidCompletionToken()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1487-L1494">cpp:1487</a></td><td>握手交换 QP 号；GID 恢复的一次性 token</td></tr>
+    <tr><td class="sig">rememberConnectedAutoGid(...)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L413-L422">cpp:413</a></td><td>记录本次连接使用的 GID 选择与对端广告 GID</td></tr>
+    <tr><td class="sig">toString()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1305-L1320">cpp:1305</a></td><td>日志用状态描述</td></tr>
+  </tbody>
+</table>
+
+<h3>Notify QP</h3>
+<table>
+  <thead><tr><th>API</th><th>实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">constructNotification()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L474-L513">cpp:474</a></td><td>建 notify QP、注册 send/recv buffer MR、预投 recv、登记 qp_num</td></tr>
+    <tr><td class="sig">notificationFits / encodeNotification / decodeNotification / postNotificationReceive</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L424-L473">cpp:424</a></td><td>256 槽 × 64KB；长度前缀编码，与 TENT 对齐</td></tr>
+    <tr><td class="sig">connectNotification(gid, lid, peer_qp, gid_index)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L518-L568">cpp:518</a></td><td>notify QP 的 RTR/RTS，与数据 QP 使用同一 GID</td></tr>
+    <tr><td class="sig">sendNotification(notify)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L569-L611">cpp:569</a></td><td>等可用槽位后 SEND；成功仅代表本地已投递</td></tr>
+    <tr><td class="sig">handleNotificationCompletion(wc, received)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L612-L639">cpp:612</a></td><td>发送完成释放槽位；接收完成后重新投 recv 并交给 metadata</td></tr>
+    <tr><td class="sig">describeNotification / stopNotification / closeNotification / notificationQpNum</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L640-L680">cpp:640</a></td><td>握手字段填充、停/关、读取对端 QP 号</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="api-store">
+<h2>4.5 EndpointStore API</h2>
+<p>接口与两种实现：<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/endpoint_store.h#L37-L170">endpoint_store.h:37</a>。选择由 <code>MC_ENDPOINT_STORE_TYPE</code> 决定，默认 SIEVE。</p>
+<table>
+  <thead><tr><th>API</th><th>FIFO 实现</th><th>SIEVE 实现</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">getEndpoint(path)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L30-L36">cpp:30</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L201-L214">cpp:201</a></td><td>查表；SIEVE 版本把 visited 置 true</td></tr>
+    <tr><td class="sig">getEndpointByPtr(ptr)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L38-L47">cpp:38</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L216-L225">cpp:216</a></td><td>事件路径按指针身份查找，不 deref 指针</td></tr>
+    <tr><td class="sig">insertEndpoint(path, context, cq)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L49-L80">cpp:49</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L227-L257">cpp:227</a></td><td>创建 + <code>construct(cq, num_qp_per_ep, ...)</code>；超限先 evict</td></tr>
+    <tr><td class="sig">deleteEndpoint(path)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L82-L100">cpp:82</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L259-L281">cpp:259</a></td><td><code>beginDestroy()</code> 后放入 waiting_list_</td></tr>
+    <tr><td class="sig">deleteEndpointByPtr(ptr, out_path)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L102-L122">cpp:102</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L283-L307">cpp:283</a></td><td>返回被删的 path，供上层设置重连暂停</td></tr>
+    <tr><td class="sig">evictEndpoint()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L124-L136">cpp:124</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L309-L335">cpp:309</a></td><td>FIFO 直接淘汰头部；SIEVE 用 hand + visited 做二次机会</td></tr>
+    <tr><td class="sig">reclaimEndpoint()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L138-L147">cpp:138</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L337-L346">cpp:337</a></td><td>调用 <code>finishDestroy()</code>，排空后才真正释放</td></tr>
+    <tr><td class="sig">destroyQPs() / disconnectQPs()</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L151-L183">cpp:151</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L348-L379">cpp:348</a></td><td>context 销毁 / 致命事件时批量处理</td></tr>
+    <tr><td class="sig">getSize / getTotalQPNumber / waitingListSize</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L149-L199">cpp:149</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L381-L400">cpp:381</a></td><td>观测与容量控制</td></tr>
+    <tr><td class="sig">testOnlyInsertWaiting / testOnlyInsertEndpoint</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L194-L199">cpp:194</a></td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L383-L396">cpp:383</a></td><td>无硬件测试回收路径</td></tr>
+  </tbody>
+</table>
+<div class="note">
+<b>两阶段销毁的意义</b>：<code>beginDestroy()</code> 只把 QP 打到 ERR 并让硬件把在途 WR flush 成 CQE；只有 <code>wr_depth_list_</code> 全为 0 后 <code>finishDestroy()</code> 才真正 <code>ibv_destroy_qp</code>。这样 CQ poll 线程不会在 slice 仍被引用时释放 QP。
+</div>
+</section>
+
+<section id="api-aux">
+<h2>4.6 辅助模块 API</h2>
+
+<h3>GID 自动选择（rdma_gid_probe.h）</h3>
+<table>
+  <thead><tr><th>符号</th><th>位置</th><th>用途</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">AutoGidCandidateClass / classifyAutoGidCandidate</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_gid_probe.h#L32-L47">h:32</a> / <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_gid_probe.h#L382-L415">h:382</a></td><td>按 RoCE/IB 类型、网络设备、IPv4 映射、overlay、link-local 分级</td></tr>
+    <tr><td class="sig">rankAutoGidCandidates / selectBestAutoGidCandidate</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_gid_probe.h#L438-L494">h:438</a></td><td>稳定排序 + 去重；首个即最优</td></tr>
+    <tr><td class="sig">reselectAutoGidCandidate</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_gid_probe.h#L92-L103">h:92</a></td><td>以当前 GID 为游标取下一个，末尾回绕</td></tr>
+    <tr><td class="sig">shouldAttemptAutoGidHandshakeRetry</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_gid_probe.h#L496-L502">h:496</a></td><td>仅在 RTR 阶段 EINVAL 时重试，且有次数上限</td></tr>
+    <tr><td class="sig">PeerAutoGidStateTable::prepare / needsCandidateScan / recordCompletion / requestAdvance / rememberPeerAdvertisedGid / refreshCandidates</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_gid_probe.h#L105-L359">h:105</a></td><td>每 peer 的 GID 恢复状态机：selection_epoch、advance_pending、exhausted、对端广告 GID</td></tr>
+  </tbody>
+</table>
+
+<h3>信号合并与选路缓存</h3>
+<table>
+  <thead><tr><th>符号</th><th>位置</th><th>用途</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">rdmaSignalPeriod / shouldSignalRdmaWr</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_posted_fifo.h#L32-L39">h:32</a></td><td><code>MC_RDMA_SIGNAL_INTERVAL</code> &gt; 1 时每 k 个 WR 才置 SIGNALED，链尾必信号</td></tr>
+    <tr><td class="sig">collectPostedFifo</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_posted_fifo.h#L45-L56">h:45</a></td><td>一个成功 CQE 回收它之前所有 unsignaled WR（RC 保序）</td></tr>
+    <tr><td class="sig">BatchRdmaDeviceCache::select / invalidate</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_batch_cache.h#L28-L67">h:28</a></td><td>只缓存“单 HCA + 单一覆盖 MR”的首次选择；重试不复用</td></tr>
+  </tbody>
+</table>
+
+<h3>熔断、诊断、Data Direct</h3>
+<table>
+  <thead><tr><th>符号</th><th>位置</th><th>用途</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">ConnectPauseTracker::pauseFor / isPaused / prune</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/connect_pause_tracker.h#L32-L82">h:32</a></td><td>按 peer server name 暂停主动重连，惰性过期</td></tr>
+    <tr><td class="sig">CqTimeoutDiagnostic::observe</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/cq_timeout_diagnostic.h#L28-L98">h:28</a></td><td>CQ 非空 5s + 无进展 30s 才上报；5s 节流</td></tr>
+    <tr><td class="sig">firstPciRootSegment / pciSysfsRoot / dataDirectSysfsRoot / dataDirectRootsByDevice</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/data_direct_topology.h#L37-L53">h:37</a></td><td>NIC Data Direct 功能与 GPU 的 PCI root 配对</td></tr>
+    <tr><td class="sig">isNullGid / readGidNdev / isOverlayNetwork / isOverlayIPv4 / isLinkLocalIpv6</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L60-L66">cpp:60</a> / <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1247-L1296">cpp:1247</a></td><td>GID 过滤与分类的底层判断</td></tr>
+    <tr><td class="sig">queryGidCandidates / findBestGidIndex</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1313-L1366">cpp:1313</a></td><td>遍历 <code>ibv_query_gid</code> + <code>gid_attrs/ndevs</code></td></tr>
+  </tbody>
+</table>
+
+<h3>跨模块依赖（调用链必经）</h3>
+<table>
+  <thead><tr><th>API</th><th>位置</th><th>在链中的作用</th></tr></thead>
+  <tbody>
+    <tr><td class="sig">TransportMetadata::encodeSegmentDesc（rdma 分支）</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L617-L647">cpp:617</a></td><td>发布 devices(lid/gid) + buffers(rkey/lkey) + topology</td></tr>
+    <tr><td class="sig">decodeSegmentDesc（rdma 分支）</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L1086-L1152">cpp:1086</a></td><td>校验 gid 非空、key 数量与 devices 一致；重建索引</td></tr>
+    <tr><td class="sig">getSegmentDescInternal / getSegmentDescByID(force)</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L1365-L1395">cpp:1365</a></td><td>普通后端查 key；P2P 模式走 <code>exchangeMetadata</code></td></tr>
+    <tr><td class="sig">updateLocalSegmentDesc / addLocalMemoryBuffer / removeLocalMemoryBuffer</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L1806-L1916">cpp:1806</a></td><td>本地段修改与发布；RDMA 注册/注销/GID 刷新调用</td></tr>
+    <tr><td class="sig">startHandshakeDaemon / sendHandshake</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L2083-L2156">cpp:2083</a></td><td>注册被动回调；主动方通过 TCP 发送握手 JSON</td></tr>
+    <tr><td class="sig">TransferHandshakeUtil::encode/decode</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L204-L312">cpp:204</a></td><td>序列化 local_gid/local_lid/qp_num/notify/ready_ack 字段</td></tr>
+    <tr><td class="sig">MultiTransport::submitTransfer / getTransferStatus</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L601-L723">cpp:601</a> / <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L815-L863">cpp:815</a></td><td>按 transport 分组提交；状态查询转发与超时叠加</td></tr>
+    <tr><td class="sig">TransferEngineImpl::submitTransfer / getTransferStatus</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transfer_engine_impl.h#L146-L148">h:146</a> / <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transfer_engine_impl.h#L261-L265">h:261</a></td><td>引擎层入口，直接转 MultiTransport</td></tr>
+    <tr><td class="sig">Slice::markSuccess / markFailed</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/transport.h#L310-L338">transport.h:310</a></td><td>终态发布：累加 task 计数与字节数，触发 completion latch</td></tr>
+  </tbody>
+</table>
+</section>
+<section id="chain-install">
+<h2>5. 完整调用链</h2>
+<p class="small">每条链按实际执行顺序编号。带 “分支” 的行表示条件路径。所有函数名均可点击跳转到源码行。</p>
+
+<h3>5.1 安装与初始化（install）</h3>
+<ol class="chain">
+  <li><b>TransferEngineImpl::init</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_engine_impl.cpp#L125">cpp:125</a>：解析 <code>local_server_name</code>、绑定/分配 RPC 端口，创建 <b>TransferMetadata</b> 与 <b>MultiTransport</b>，然后 <code>addRpcMetaEntry</code> 发布控制面地址。</li>
+  <li><b>MultiTransport::installTransport("rdma", ...)</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L1100-L1124">cpp:1100</a>：<code>new RdmaTransport()</code>，注入 <code>setNotifyEnabled()</code>。</li>
+  <li><b>transport-&gt;install(...)</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L1267">cpp:1267</a> → <b>RdmaTransport::install</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L350-L410">cpp:350</a>。</li>
+  <li><b>解析 RDMA 绑定地址</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L362-L375">cpp:362</a>：若设置 <code>MC_RDMA_BIND_ADDRESS</code>，<code>rdma_server_name_ = bind_addr:port</code>，否则与 <code>local_server_name_</code> 相同。</li>
+  <li><b>initializeRdmaResources()</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2341-L2372">cpp:2341</a>：遍历 <code>local_topology_-&gt;getHcaList()</code>，为每块 HCA 创建 <b>RdmaContext</b>。</li>
+  <li><b>RdmaContext 构造 + construct</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L248-L265">cpp:248</a> / <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L271-L411">cpp:271</a>：
+    <span class="branch">建 EndpointStore（FIFO/SIEVE）<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L300-L312">cpp:300</a> → openRdmaDevice → PD → comp channel → epoll → CQ → notify CQ → WorkerPool。</span></li>
+  <li><b>openRdmaDevice</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1488-L1786">cpp:1488</a>：<code>ibv_get_device_list</code> → <code>ibv_open_device</code> → <code>ibv_query_port</code>（必须 ACTIVE）→ <code>ibv_query_device</code> → 选 GID → <code>ibv_query_gid</code> → 缓存 LID/MTU/速率。</li>
+  <li><b>WorkerPool 构造</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L740-L768">cpp:740</a>：启动 <code>workers_per_ctx</code> 个 <code>transferWorker</code> + 1 个 <code>monitorWorker</code>。</li>
+  <li><b>allocateLocalSegmentID()</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1627-L1654">cpp:1627</a>：把每个 context 的 <code>deviceName/lid/gid</code> 写入 <code>SegmentDesc.devices</code>，再 <code>addLocalSegment</code>。</li>
+  <li><b>startHandshakeDaemon()</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2401-L2409">cpp:2401</a> → <b>TransferMetadata::startHandshakeDaemon</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L2083-L2130">cpp:2083</a>：注册 <code>onSetupRdmaConnections</code> 并启动 TCP 监听。</li>
+  <li><b>updateLocalSegmentDesc()</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L396-L400">cpp:396</a> → <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L1806-L1844">transfer_metadata.cpp:1806</a> → <code>encodeSegmentDesc</code> 的 rdma 分支 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L617-L647">cpp:617</a>。</li>
+  <li><b>notify 线程</b>（可选）<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L402-L408">cpp:402</a>：任一 context 启用原生 notify 时启动 <code>notifyWorkerThread</code>。</li>
+</ol>
+<div class="warnbox">
+初始化失败不会中断其他 HCA：<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2356-L2371">cpp:2356</a> 会保留一个 <code>active=false</code> 的占位 context，并 <code>disableDevice()</code>，从而保持 <code>context_list_</code>、<code>devices[]</code>、<code>lkey/rkey[]</code> 三者的索引对齐。
+</div>
+
+<h3 id="chain-reg">5.2 内存注册（registerLocalMemory）</h3>
+<ol class="chain">
+  <li><b>TransferEngine::registerLocalMemory</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_engine.cpp#L211-L217">cpp:211</a> → <b>TransferEngineImpl::registerLocalMemory</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_engine_impl.cpp#L954">cpp:954</a> → 遍历已安装 transport 调用虚函数。</li>
+  <li><b>RdmaTransport::registerLocalMemory</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L511-L517">cpp:511</a> → <b>registerLocalMemoryInternal</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L519">cpp:519</a>。</li>
+  <li><b>确定访问权限</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L540-L545">cpp:540</a>：<code>LOCAL_WRITE</code>；远端可见时加 <code>REMOTE_READ/WRITE</code>；支持时加 <code>RELAXED_ORDERING</code>。</li>
+  <li><b>选择注册的 HCA</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L557-L585">cpp:557</a>：默认全部；<code>MC_RDMA_NIC_SELECTION=local</code> 时 GPU 内存只注册到 topology 首选 HCA。</li>
+  <li><b>导出 dma_buf</b>（一次）<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L587-L596">cpp:587</a> → <b>RdmaContext::exportDmabuf</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L558-L801">cpp:558</a>；host 内存走 <code>kHostReg</code> 无 fd。</li>
+  <li><b>切块 + 规整</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L618-L700">cpp:618</a>：超过 <code>max_mr_size</code> 的 buffer 拆成多个 chunk；HugeTLB 边界对齐；可选 <code>preTouchMemory</code>。</li>
+  <li><b>逐 chunk 注册</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L966-L1012">cpp:966</a>：<code>MC_ENABLE_PARALLEL_REG_MR</code> 时多线程，否则顺序；每个 context 调 <b>registerMemoryRegion</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L943-L955">cpp:943</a>。</li>
+  <li><b>verbs 注册</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L812-L916">cpp:812</a>：Data Direct → <code>mlx5dv_reg_dmabuf_mr</code>；普通 dmabuf → <code>ibv_reg_dmabuf_mr</code>；否则 <code>ibv_reg_mr</code>；成功后插入 <code>memory_region_map_</code>。</li>
+  <li><b>构造 BufferDesc</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1040-L1080">cpp:1040</a>：<code>lkey[i]=context-&gt;lkey(addr)</code>、<code>rkey[i]=context-&gt;rkey(addr)</code>，每个 HCA 一个槽位，未注册为 0。</li>
+  <li><b>加入本地段（不发布）</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1088-L1097">cpp:1088</a>：<code>addLocalMemoryBuffer(desc, update_metadata=false)</code>。</li>
+  <li><b>统一发布</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1189-L1198">cpp:1189</a>：所有 chunk 成功后调用一次 <code>updateLocalSegmentDesc()</code>。</li>
+  <li><b>批量注册</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1684-L1730">cpp:1684</a>：逐项 <code>force_sequential=true</code> 注册，最后只发布一次。</li>
+</ol>
+
+<h3 id="chain-unreg">5.3 内存注销（unregisterLocalMemory）</h3>
+<ol class="chain">
+  <li><b>TransferEngine / Impl / MultiTransport</b>：与注册对称，最终进入 <b>RdmaTransport::unregisterLocalMemory</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1240-L1242">cpp:1240</a>。</li>
+  <li><b>先收尾欠发布</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1254-L1291">cpp:1254</a>：若上次失败只差发布，直接重发 <code>updateLocalSegmentDesc</code>，<b>绝不做 MR 查找</b>（避免误删后来注册的重叠区间）。</li>
+  <li><b>展开 chunk</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1309-L1320">cpp:1309</a>：按 <code>chunk_map_</code> 得到该 base 下的所有 chunk 地址。</li>
+  <li><b>移除元数据</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1341-L1352">cpp:1341</a>：<code>removeLocalMemoryBuffer(..., isOwnRdmaDesc, update=false)</code>。</li>
+  <li><b>释放 MR</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1370-L1400">cpp:1370</a> → <b>RdmaContext::unregisterMemoryRegion</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L972-L992">cpp:972</a>：按包含地址查 MR → <code>ibv_dereg_mr</code> → 从表删除。</li>
+  <li><b>发布一次</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1430-L1445">cpp:1430</a>：对端不再看到该 buffer。</li>
+  <li><b>失败记账</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1447-L1562">cpp:1447</a>：MR 未释放 → <code>pending_dereg_</code>；仅欠发布 → <code>pending_republish_</code>。后续重试按状态精确续做。</li>
+  <li><b>批量注销</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1732-L1802">cpp:1732</a>：成员 <code>defer_publish_to_caller=true</code>，最后统一发布并清理 <code>chunk_map_</code>。</li>
+</ol>
+</section>
+<section id="chain-submit">
+<h3>5.4 提交传输（submitTransfer）</h3>
+<ol class="chain">
+  <li><b>TransferEngine::submitTransfer</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_engine.cpp#L1014-L1046">cpp:1014</a> → <b>TransferEngineImpl::submitTransfer</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transfer_engine_impl.h#L146-L148">h:146</a> → <b>MultiTransport::submitTransfer</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L606-L723">cpp:606</a>。</li>
+  <li><b>按 target 选 transport</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L632-L634">cpp:632</a>：查 SegmentDesc 的 protocol，RDMA 段路由到本 transport。</li>
+  <li><b>构造 TransferTask</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L652-L685">cpp:652</a>：每个 task 记录 <code>request/request_count/transport_</code>，并支持 task group 合并。</li>
+  <li><b>分组调用 submitTransferTask</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L694-L708">cpp:694</a> → <b>RdmaTransport::submitTransferTask</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1840">cpp:1840</a>（经 <code>submitTransferTaskWithSeal</code> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1832-L1838">cpp:1832</a>）。</li>
+  <li><b>取本地段 + 配置</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1870-L1885">cpp:1870</a>：<code>slice_size</code>、<code>retry_cnt</code>、<code>fragment_limit</code>、提交水位 <code>max_wr × num_qp_per_ep</code>。</li>
+  <li><b>目标段缓存</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1950-L1957">cpp:1950</a>：<code>getSegmentDescByID(target_id)</code>，同一 target 只查一次。</li>
+  <li><b>可选目的 NIC 提示</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L1965-L2002">cpp:1965</a>：<code>MC_RDMA_WRITE_PREFER_DEST_NIC</code> 下，WRITE 先按目的 GPU 选对端 HCA，作为本地选路 hint。</li>
+  <li><b>本地 device 选择</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2003-L2028">cpp:2003</a>：<code>BatchRdmaDeviceCache</code> 复用首次选择；失败则回退 <code>selectDevice</code>。</li>
+  <li><b>计算 slice 长度</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2030-L2038">cpp:2030</a>：不超过 <code>slice_size</code>，且不跨越本地/远端任一 MR 边界。</li>
+  <li><b>分配 Slice</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2040-L2057">cpp:2040</a>：填 <code>source_addr/length/opcode/dest_addr/retry_cnt/target_id</code>，挂到 <code>task.slice_list</code>。</li>
+  <li><b>逐 slice 选定本地 RNIC</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2074-L2116">cpp:2074</a>：跳过 inactive context，直到找到有效 lkey 槽位。</li>
+  <li><b>填 lkey 并入组</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2151-L2160">cpp:2151</a>：<code>source_lkey = buffers[buffer_id].lkey[device_id]</code>，按 <code>RdmaContext</code> 分组。</li>
+  <li><b>水位刷新</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2163-L2166">cpp:2163</a>：达到 <code>max_wr × num_qp_per_ep</code> 就调用 <b>RdmaContext::submitPostSend</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1822-L1825">cpp:1822</a>，让 post 与切片准备重叠。</li>
+  <li><b>收尾刷新</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2172-L2173">cpp:2172</a> → <b>WorkerPool::submitPostSend</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L827-L989">cpp:827</a>。</li>
+  <li><b>Worker 选远端 rail</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L882-L919">cpp:882</a>：<code>selectPeerDevice</code>；失败时 <code>getSegmentDescByID(target, true)</code> 强制刷新后重试一次，仍失败则冷却 100ms。</li>
+  <li><b>填远端信息</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L926-L967">cpp:926</a>：<code>dest_rkey</code>、<code>internedNicPath(device_id)</code>；rail 暂停时尝试同 buffer 的其他 device。</li>
+  <li><b>入 owner 队列</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L982-L1015">cpp:982</a>：<code>enqueuePreparedSlices</code> → <code>postingThreadForPeer</code> → <code>enqueueSlicesToOwner</code>，并唤醒 parked worker。</li>
+</ol>
+</section>
+
+<section id="chain-post">
+<h3>5.5 Worker 发送（performPostSend）</h3>
+<ol class="chain">
+  <li><b>worker 主循环</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2038-L2075">cpp:2038</a>：处理数 == 提交数且无 outstanding CQ 时，自旋 <code>MC_RDMA_WORKER_IDLE_SPIN_US</code> 后 park。</li>
+  <li><b>performPostSend</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1121-L1180">cpp:1121</a>：换出本线程入队表；合入上次的 pending setup 结果；执行 pending redispatch。</li>
+  <li><b>本地 NIC 不健康</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1186-L1203">cpp:1186</a>：<code>context_.active()==false</code> 时把所有 slice 交给其他本地 worker（<code>redispatch(..., handoff=true)</code>）。</li>
+  <li><b>逐 peer path</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1231-L1263">cpp:1231</a>：rail 是否暂停、是否处于 <code>connect pause</code>；命中则直接失败/重派，不建连。</li>
+  <li><b>端点生命周期锁</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1264-L1265">cpp:1264</a>：<code>lockEndpointLifecycle(path)</code>，与被动建连、删除串行化。</li>
+  <li><b>取/建端点</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1266-L1279">cpp:1266</a> → <b>RdmaContext::endpoint</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1068-L1094">cpp:1068</a> → Store::insertEndpoint <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L227-L257">cpp:227</a> → <code>RdmaEndPoint::construct</code> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L119-L173">cpp:119</a>。</li>
+  <li><b>未连接 → 异步主动建连</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1287-L1313">cpp:1287</a> → <b>setupEndpointByActiveOutsideLifecycleGate</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L654-L691">cpp:654</a>：释放 lifecycle 锁、提交 future 到 8 线程池、等待期间 <code>performPollCq(thread_id, true)</code> 继续收 CQ。</li>
+  <li><b>建连结果处理</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1314-L1383">cpp:1314</a>：端点被替换 → 重试；RPC 失败 → 标记 rail / 本地切换 / 删除端点；成功则继续。</li>
+  <li><b>等待 ready ACK</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1385-L1402">cpp:1385</a>：<code>CONNECTED_WAIT_READY_ACK</code> 不投递；超时 10s 则暂停 rail、删端点。</li>
+  <li><b>提交 WR</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1427">cpp:1427</a> → <b>RdmaEndPoint::submitPostSend</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1348-L1485">cpp:1348</a>：
+    <span class="branch">按 QP 轮转分配；每个 WR 使用 <code>source_lkey</code>、<code>dest_addr</code>、<code>dest_rkey</code>；<code>MC_RDMA_SIGNAL_INTERVAL</code> 控制 SIGNALED 频率；<code>wr_id = Slice*</code>。</span></li>
+  <li><b>ibv_post_send</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1442-L1465">cpp:1442</a>：先加深度与 CQ 计数，再 ring doorbell；失败按 <code>bad_wr</code> 回滚未投递部分。</li>
+  <li><b>提交侧失败汇总</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1443-L1462">cpp:1443</a>：<code>shouldRetrySlice</code> 判断重试；远端失败走 <code>redispatch</code>，本地 context 不活跃则走本地切换。</li>
+</ol>
+</section>
+<section id="chain-active">
+<h3>5.6 主动建连（setupConnectionsByActive）</h3>
+<ol class="chain">
+  <li><b>入口</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L681-L693">cpp:681</a>：worker 发现端点未连接时调用；成功返回后 QP 已 RTS。</li>
+  <li><b>状态下推</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L712-L766">cpp:712</a>：仅第一个 UNCONNECTED 调用者把状态置 CONNECTING 并发起 RPC；其他线程自旋/退避等待，10s 超时后重置。</li>
+  <li><b>loopback 快路</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L698-L710">cpp:698</a>：<code>nicPath()==peer_nic_path_</code> 时直接用本端 GID/LID/QP 号建 QP，不发 RPC。</li>
+  <li><b>选本地 GID</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L769-L785">cpp:769</a> → <b>RdmaContext::preparePeerGidSelection</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1383-L1397">cpp:1383</a>：返回 <code>{gid, gid_index, selection_epoch, auto_gid_reprobe_from}</code>。</li>
+  <li><b>填握手包</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L49-L63">cpp:49</a>：<code>local_nic_path</code>、<code>local_gid</code>、<code>local_lid</code>、<code>peer_nic_path</code>、<code>qp_num[]</code>、notify QP、ready_ack 支持标记。</li>
+  <li><b>发送 TCP RPC</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L791-L792">cpp:791</a> → <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_transport.h#L176-L181">h:176</a> → <b>TransferMetadata::sendHandshake</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L2133-L2156">cpp:2133</a> → 编码 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L204-L244">cpp:204</a> → Socket 插件 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata_plugin.cpp#L1182-L1216">cpp:1182</a> → <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata_plugin.cpp#L1319-L1356">cpp:1319</a>。</li>
+  <li><b>校验回复</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L900-L919">cpp:900</a>：<code>reply_msg</code> 非空或 <code>local_nic_path/peer_nic_path</code> 不匹配 → 拒绝。</li>
+  <li><b>对端 GID 重探建议</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L921-L934">cpp:921</a>：若回复带 <code>auto_gid_reprobe_from</code>，本地重新选 GID 并从头再来。</li>
+  <li><b>确定对端 GID/LID</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L942-L965">cpp:942</a>：优先 <code>peer_desc.local_gid/local_lid</code>；为空（老版本）才回退 <code>getSegmentDescByName</code> 查 <code>devices[].gid/lid</code>。</li>
+  <li><b>doSetupConnection（批量）</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1534-L1585">cpp:1534</a>：校验 <code>qp_list_.size()==peer_qp_num_list.size()</code>；<code>parseGidString</code> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1496-L1532">cpp:1496</a>；逐 QP 迁移。</li>
+  <li><b>QP 状态迁移</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1587-L1740">cpp:1587</a>：
+    <span class="branch">→ RESET（跳过已 RESET）→ INIT（port/pkey/access）→ RTR（<code>dgid=peer_gid</code>、<code>sgid_index=local</code>、<code>dlid=peer_lid</code>、<code>dest_qp_num</code>、MTU）→ RTS。</span></li>
+  <li><b>连接 notify QP</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1573-L1580">cpp:1573</a>：若启用，使用同一 GID/LID 与 <code>notify_qp_num</code> 迁移 notify QP。</li>
+  <li><b>Ready ACK</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L967-L1039">cpp:967</a>：RTS 后先置 <code>CONNECTED_WAIT_READY_ACK</code>，再调用 <b>sendReadyAck</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1284-L1303">cpp:1284</a>（第二次握手，<code>ready_ack=true</code>）。收到对端 ready ACK 的分支在 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1047-L1071">cpp:1047</a>，随后双方都进入 CONNECTED。</li>
+  <li><b>GID 自动重试</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L978-L1019">cpp:978</a>：RTR 因 EINVAL 失败且自动 GID 开启时，<code>requestPeerGidAdvance</code> → 下一候选 → reset 重来，上限 <code>MC_AUTO_GID_MAX_RETRIES</code>。</li>
+</ol>
+</section>
+
+<section id="chain-passive">
+<h3>5.7 被动建连（onSetupRdmaConnections → setupConnectionsByPassive）</h3>
+<ol class="chain">
+  <li><b>TCP 守护线程收到 Connection 请求</b>：回调在 <b>startHandshakeDaemon</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_metadata.cpp#L2083-L2130">cpp:2083</a> 注册，解码后调用 <b>RdmaTransport::onSetupRdmaConnections</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2282-L2339">cpp:2282</a>。</li>
+  <li><b>选本地 context</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2284-L2304">cpp:2284</a>：从 <code>peer_desc.peer_nic_path</code> 解析 <code>@hca</code>，在 <code>local_topology_-&gt;getHcaList()</code> 中定位 context。</li>
+  <li><b>端点生命周期锁</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2307-L2316">cpp:2307</a>：<code>lockEndpointLifecycle(peer_desc.local_nic_path)</code> 后取/建端点，再 <b>setupConnectionsByPassive</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1044-L1224">cpp:1044</a>。</li>
+  <li><b>stale 端点兜底</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2317-L2337">cpp:2317</a>：旧端点被 retire 导致 ERR_ENDPOINT 时，创建新端点重试一次。</li>
+  <li><b>先处理 ready ACK</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1047-L1071">cpp:1047</a>：确认本端已连接、QP 号一致，置 CONNECTED；否则拒绝。</li>
+  <li><b>路径一致性校验</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1074-L1082">cpp:1074</a>：<code>peer_desc.peer_nic_path == context_.nicPath()</code> 且 <code>peer_desc.local_nic_path == peer_nic_path_</code>。</li>
+  <li><b>已连接复用/重建</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1087-L1119">cpp:1087</a>：QP 号相同则直接复用并回填本端握手信息；不同（对端重启）则 reset 重建。</li>
+  <li><b>逐 QP 建连</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1139-L1169">cpp:1139</a>：<code>attempt_setup_with_peer</code> 先 <code>fillLocalHandshakeDesc</code> 填回复，再 <code>doSetupConnection</code>；成功则置 <code>CONNECTED_WAIT_READY_ACK</code>（对端支持 ready ACK 时）或直接 CONNECTED。</li>
+  <li><b>对端 GID 来源</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1204-L1217">cpp:1204</a>：优先 <code>peer_desc.local_gid</code>；为空则查对端 SegmentDesc 的 <code>devices[peer_nic_name].gid/lid</code>。</li>
+  <li><b>自动 GID 重试</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1172-L1201">cpp:1172</a>：同主动侧，失败于 RTR 且 EINVAL 时推进候选并重试。</li>
+  <li><b>失败回复</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1218-L1223">cpp:1218</a>：<code>local_desc.reply_msg</code> 携带原因，主动侧据此拒绝并重置。</li>
+</ol>
+</section>
+
+<section id="chain-complete">
+<h3>5.8 完成、重试与重派</h3>
+<ol class="chain">
+  <li><b>poll CQ</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1465-L1495">cpp:1465</a> → <b>RdmaContext::poll</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1812-L1820">cpp:1812</a> → <code>ibv_poll_cq</code>。</li>
+  <li><b>FIFO 回收</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1497-L1525">cpp:1497</a>：<code>collectPostedCompletions</code> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1322-L1335">cpp:1322</a> 把一个成功 CQE 之前所有 unsignaled WR 一并结算；同时扣减 <code>qp_depth</code>。</li>
+  <li><b>统计与限流</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1526-L1567">cpp:1526</a>：rail 指标、posted 集合清理、<code>cq_outstanding</code> 扣减，然后 <b>processCompletions</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1570-L1736">cpp:1570</a>。</li>
+  <li><b>成功</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1714-L1719">cpp:1714</a>：<code>finalize_slice(true)</code> → <b>Slice::markSuccess</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/transport.h#L310-L326">transport.h:310</a>；GID 观察成功则 <code>recordAutoGidDataPathSuccess</code>。</li>
+  <li><b>WR_FLUSH_ERR</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1615-L1637">cpp:1615</a>：销毁端点时硬件 flush 产生，不算网络错误；可重试则重派，否则失败。</li>
+  <li><b>本地完成错误</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1657-L1690">cpp:1657</a>：<code>isLocalWcFailure</code> 判定（LOC_LEN/QP_OP/PROT/ACCESS、MW_BIND 等）；<code>handleLocalFailure</code> 停用 context、删端点，slice 交给其他本地 NIC。</li>
+  <li><b>远端完成错误</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1691-L1708">cpp:1691</a>：RETRY_EXC_ERR 先尝试 GID 恢复；否则若有其他 peer rail 则 <code>markRailFailed(immediate=true)</code>，删端点，重派。</li>
+  <li><b>重试上限</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1709-L1713">cpp:1709</a>：<code>shouldRetrySlice</code> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2560-L2563">cpp:2560</a>，超过 <code>max_retry_cnt</code> 走 <code>markFailed()</code>。</li>
+  <li><b>远端重派</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1759-L1791">cpp:1759</a>：默认先挂到 <code>pending_redispatch_</code>，由 <b>performPendingRedispatch</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1924-L1958">cpp:1924</a> 在后台 <code>getSegmentDescByID(target, true)</code>，避免 worker 阻塞 RPC。</li>
+  <li><b>重选 peer rail</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1824-L1913">cpp:1824</a>：<code>selectPeerDevice</code> → 新 <code>dest_rkey</code> → <code>internedNicPath</code> → 按 owner 入队。</li>
+  <li><b>本地切换</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1809-L1820">cpp:1809</a> → <b>tryHandoffToAnotherLocalWorker</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1960-L2028">cpp:1960</a>：保留远端路径，替换 <code>source_lkey</code>，调用目标 context 的 <code>submitPreparedPostSend</code> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1018-L1038">cpp:1018</a>。</li>
+</ol>
+</section>
+<section id="chain-status">
+<h3>5.9 状态查询（getTransferStatus）</h3>
+<ol class="chain">
+  <li><b>TransferEngine::getTransferStatus</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transfer_engine.cpp#L1141">cpp:1141</a> → <b>TransferEngineImpl</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transfer_engine_impl.h#L261-L265">h:261</a> → <b>MultiTransport::getTransferStatus</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L815-L863">cpp:815</a>。</li>
+  <li><b>委托给 task 的 transport</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L851-L862">cpp:851</a>：调用 <b>RdmaTransport::getTransferStatus</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2204-L2231">cpp:2204</a>。</li>
+  <li><b>读取计数</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2213-L2229">cpp:2213</a>：<code>success_slice_count + failed_slice_count == slice_count</code> 时判 COMPLETED/FAILED，否则 WAITING；字节数用 relaxed 读，依赖计数发布顺序。</li>
+  <li><b>超时叠加</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/multi_transport.cpp#L827-L843">cpp:827</a>：若仍 WAITING 且 <code>MC_SLICE_TIMEOUT</code> 到期，返回 TIMEOUT。</li>
+  <li><b>批量查询</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2176-L2202">cpp:2176</a>：一次遍历所有 task，语义与单任务一致。</li>
+</ol>
+</section>
+
+<section id="chain-fault">
+<h3>5.10 故障、异步事件与恢复</h3>
+
+<h4>A. 完成错误的第一层处置</h4>
+<ol class="chain">
+  <li><b>分类</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1610-L1713">cpp:1610</a>：FLUSH 单独处理；其余按 <code>isLocalWcFailure</code> 分本地/远端。</li>
+  <li><b>本地故障</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2592-L2615">cpp:2592</a>：<code>handleLocalFailure</code> 置 context inactive、删端点、把 slice 交给其他本地 HCA。连续本地失败还会触发 breaker。</li>
+  <li><b>远端故障</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1691-L1708">cpp:1691</a>：有备用 peer rail → 立即暂停当前 rail；否则直接删端点重派。</li>
+  <li><b>Rail 熔断</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2498-L2556">cpp:2498</a>：5s 窗口内 5 次错误（或 immediate）→ 暂停 <code>MC_RDMA_RAIL_PAUSE_SECONDS</code>；过期惰性清理。</li>
+</ol>
+
+<h4>B. Context breaker（本地完成错误连续 32 批）</h4>
+<ol class="chain">
+  <li><b>计数与触发</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1040-L1060">cpp:1040</a>：达到 <code>kLocalCompletionFailureThreshold=32</code> 后 <code>set_active(false)</code>，记录 TTL <code>MC_CONTEXT_PAUSE_TTL_MS</code>。</li>
+  <li><b>成功清零</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1062-L1067">cpp:1062</a>：只有真正的数据移动成功才 <code>markContextSuccess</code>。</li>
+  <li><b>TTL 到期半开</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1069-L1090">cpp:1069</a>：清计数、<code>set_active(true)</code>、刷新拓扑发布。</li>
+  <li><b>与物理事件互斥</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1092-L1099">cpp:1092</a>：<code>resetContextBreaker(false)</code> 使 TTL 不能“复活”被 DEVICE_FATAL/PORT_ERR 拿下的 context。</li>
+</ol>
+
+<h4>C. verbs 异步事件</h4>
+<ol class="chain">
+  <li><b>monitor 等待</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2481-L2494">cpp:2481</a>：<code>epoll_wait(context_.eventFd(), 100ms)</code>；async_fd 可读则进入事件循环。</li>
+  <li><b>drain 所有事件</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2077-L2138">cpp:2077</a>：循环 <code>ibv_get_async_event</code> 直到 EAGAIN，避免边沿触发丢事件。</li>
+  <li><b>QP_FATAL</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2095-L2129">cpp:2095</a>：先 ack，再按 peer path 取 lifecycle 锁、删除对应端点（避免与 destroy 死锁）。</li>
+  <li><b>致命 context 事件</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2151-L2185">cpp:2151</a>：DEVICE_FATAL / CQ_ERR / WQ_FATAL / PORT_ERR / LID_CHANGE → 清 breaker、记录事件类型、刷新拓扑、断开全部端点。</li>
+  <li><b>GID_CHANGE</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2186-L2200">cpp:2186</a> → <b>refreshPublishedLocalGid</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2359-L2376">cpp:2359</a> → <b>refreshCurrentGid</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1417-L1474">cpp:1417</a>：重查 GID、必要时 <code>refreshLocalDeviceDesc</code> 重发、淘汰失效 peer 绑定；有变化则断开所有端点。</li>
+  <li><b>PORT_ACTIVE</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2201-L2206">cpp:2201</a>：不立即标记可用，先 <b>scheduleContextRecovery</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2214-L2234">cpp:2214</a> 延迟 30s。</li>
+  <li><b>恢复探测</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2236-L2271">cpp:2236</a>：到期后刷新 GID、重置 breaker、重新发布拓扑；失败则继续 inactive 并重新排期。</li>
+  <li><b>兜底轮询</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2273-L2301">cpp:2273</a>：仅对 PORT_ERR 且没有后续 PORT_ACTIVE 的场景，用 <code>queryPortState</code> 轮询恢复。</li>
+</ol>
+
+<h4>D. 端点销毁链</h4>
+<ol class="chain">
+  <li><b>上层删除</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1115-L1130">cpp:1115</a> → Store::deleteEndpointByPtr <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L283-L307">cpp:283</a>。</li>
+  <li><b>阶段一</b> <b>beginDestroy</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L268-L303">cpp:268</a>：<code>active=false</code>、<code>DESTROYING</code>、QP → ERR，硬件 flush 在途 WR；端点移入 waiting list。</li>
+  <li><b>周期回收</b> Store::reclaimEndpoint <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/endpoint_store.cpp#L337-L346">cpp:337</a> → <b>finishDestroy</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L304-L372">cpp:304</a>：<code>wr_depth_list_</code> 全 0 才 <code>deconstructLocked</code>；30s 未 drain 宁可保留对象。</li>
+  <li><b>连接暂停</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1132-L1148">cpp:1132</a>：删除后按 peer server name 暂停主动重连，防止 CQ 线程被失效对端拖住。</li>
+</ol>
+
+<h4>E. GID 数据面自动切换</h4>
+<ol class="chain">
+  <li><b>失败识别</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1693-L1695">cpp:1693</a>：仅 <code>IBV_WC_RETRY_EXC_ERR</code> 触发。</li>
+  <li><b>记录</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1738-L1749">cpp:1738</a> → <b>RdmaContext::recordAutoGidCompletion</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1405-L1410">cpp:1405</a>：同一 endpoint 首次失败 → 同 GID 重试；换新 endpoint 仍失败 → 推进 GID。</li>
+  <li><b>状态表</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_gid_probe.h#L145-L183">h:145</a>：<code>recordCompletion</code> 返回 kRetrySameGid / kAdvanceGid / kExhausted 等动作。</li>
+</ol>
+</section>
+
+<section id="chain-notify">
+<h3>5.11 Notify 旁路（可选）</h3>
+<ol class="chain">
+  <li><b>发送方入口</b> <b>RdmaTransport::sendNativeNotify</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L2242-L2280">cpp:2242</a>：查对端段 → 选设备 → <code>MakeNicPath</code> → 取端点 → 必要建连 → <code>sendNotification</code>。</li>
+  <li><b>端点发送</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L569-L611">cpp:569</a>：等待空闲槽位，编码后 <code>IBV_WR_SEND</code>；小消息 inline。返回成功只代表本地已投递。</li>
+  <li><b>建连时协商</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1573-L1580">cpp:1573</a>：数据 QP RTR 后连接 notify QP；如果未启用 notify，该步跳过。</li>
+  <li><b>接收方轮询</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L412-L420">cpp:412</a> → <b>RdmaContext::pollNotificationCq</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L437-L450">cpp:437</a> → <b>dispatchNotificationCompletion</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L424-L435">cpp:424</a> → <b>handleNotificationCompletion</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L612-L639">cpp:612</a> → <code>metadata-&gt;pushNotify</code>。</li>
+  <li><b>初始化</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L383-L392">cpp:383</a>：只有 <code>MC_RDMA_NOTIFY_ENABLED</code> / <code>setNotifyEnabled</code> 为真才创建 notify CQ。</li>
+</ol>
+</section>
+
+<section id="chain-destroy">
+<h3>5.12 析构与资源回收</h3>
+<ol class="chain">
+  <li><b>~RdmaTransport</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L335-L348">cpp:335</a>：停 notify 线程 → <code>removeSegmentDesc</code> → 释放 KFD anchor → 清空 <code>context_list_</code>。</li>
+  <li><b>~WorkerPool</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L812-L825">cpp:812</a>：唤醒并 join 所有 worker；等待所有 pending setup/redispatch future，确保 RPC 不再持有 context 资源。</li>
+  <li><b>~RdmaContext</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L267-L269">cpp:267</a> → <b>deconstruct</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L466-L556">cpp:466</a>：严格顺序 QP → MR → CQ → comp channel → PD → 设备。</li>
+  <li><b>端点回收</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L470-L490">cpp:470</a>：<code>disconnectQPs</code> 后最多等 10s 让 <code>reclaimEndpoint</code> 排空，超时强制 <code>destroyQPs</code>。</li>
+  <li><b>兜底析构</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L100-L117">cpp:100</a>：端点若未经两阶段销毁直接析构，构造过 QP 时加锁 deconstruct，失败则保留 notify buffer。</li>
+  <li><b>元数据移除</b> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L342">cpp:342</a>：本地段从 metadata 缓存删除（非 P2P 模式还会删后端 key）。</li>
+</ol>
+</section>
+<section id="states">
+<h2>6. 状态机与阈值</h2>
+
+<h3>6.1 RdmaEndPoint 状态</h3>
+<table>
+  <thead><tr><th>状态</th><th>含义</th><th>进入条件</th><th>离开路径</th></tr></thead>
+  <tbody>
+    <tr><td><code>INITIALIZING</code></td><td>已构造，尚未建 QP</td><td>构造函数</td><td><code>construct()</code> 成功 → UNCONNECTED</td></tr>
+    <tr><td><code>UNCONNECTED</code></td><td>QP 已建，未握手</td><td>construct 完成</td><td>主动/被动建连 → CONNECTING；删除 → DESTROYING</td></tr>
+    <tr><td><code>CONNECTING</code></td><td>握手进行中</td><td>首个主动调用者 / 被动入口</td><td>成功 → CONNECTED(_WAIT_READY_ACK)；失败 → UNCONNECTED/重建</td></tr>
+    <tr><td><code>CONNECTED_WAIT_READY_ACK</code></td><td>QPs 已 RTS，等待对端 ready ACK</td><td>RTS 完成且对端支持 ready ACK</td><td>收到 ACK → CONNECTED；10s 超时 → 删除端点并重派</td></tr>
+    <tr><td><code>CONNECTED</code></td><td>可投递数据 WR</td><td>ready ACK 完成，或对端不支持 ready ACK</td><td>出错/删除 → DESTROYING</td></tr>
+    <tr><td><code>DESTROYING</code></td><td>阶段一销毁：QP → ERR，等在途 WR flush</td><td><code>beginDestroy()</code></td><td><code>finishDestroy()</code> → DESTROYED</td></tr>
+    <tr><td><code>DESTROYED</code></td><td>QP 与资源已释放</td><td><code>finishDestroy()</code></td><td>对象由 shared_ptr 回收</td></tr>
+  </tbody>
+</table>
+
+<h3>6.2 Context / Rail / GID 三套独立健康状态</h3>
+<table>
+  <thead><tr><th>状态</th><th>字段</th><th>触发</th><th>恢复</th></tr></thead>
+  <tbody>
+    <tr><td>Context active</td><td><code>RdmaContext::active_</code></td><td>本地完成错误 32 批、DEVICE_FATAL、CQ_ERR、WQ_FATAL、PORT_ERR、LID_CHANGE</td><td>TTL 到期半开，或 PORT_ACTIVE 后 30s 探测成功</td></tr>
+    <tr><td>Rail pause</td><td><code>WorkerPool::rail_states_</code></td><td>5s 内 5 次远端错误，或 immediate</td><td><code>MC_RDMA_RAIL_PAUSE_SECONDS</code> 到期，惰性清理</td></tr>
+    <tr><td>Connect pause</td><td><code>ConnectPauseTracker</code></td><td>端点被删除（路径失败 / QP fatal）</td><td><code>MC_CONN_PAUSE_TTL_MS</code> 到期；0 表示关闭</td></tr>
+    <tr><td>GID epoch</td><td><code>PeerAutoGidStateTable</code></td><td>RTR EINVAL、GID_CHANGE、对端广告 GID 变化</td><td>候选推进 / 重扫 / 成功确认</td></tr>
+  </tbody>
+</table>
+
+<h3>6.3 关键阈值</h3>
+<table>
+  <thead><tr><th>阈值</th><th>值</th><th>来源</th></tr></thead>
+  <tbody>
+    <tr><td>Ready ACK 超时</td><td>10 s</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_endpoint.h#L253-L260">rdma_endpoint.h:253</a></td></tr>
+    <tr><td>等待其他线程完成握手</td><td>10 s</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_endpoint.h#L253-L259">rdma_endpoint.h:253</a></td></tr>
+    <tr><td>finishDestroy 排空超时 / 重试</td><td>30 s / 3 次</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_endpoint.h#L261-L270">rdma_endpoint.h:261</a></td></tr>
+    <tr><td>Rail 错误阈值 / 窗口</td><td>5 次 / 5 s</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/worker_pool.h#L270-L277">worker_pool.h:270</a></td></tr>
+    <tr><td>Context 恢复延迟</td><td>30 s</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/worker_pool.h#L276-L277">worker_pool.h:276</a></td></tr>
+    <tr><td>Context 本地失败阈值</td><td>32 批</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/worker_pool.h#L284">worker_pool.h:284</a></td></tr>
+    <tr><td>每次 poll 条目 / worker</td><td>64</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L1484">worker_pool.cpp:1484</a></td></tr>
+    <tr><td>CQ 卡死 / 无进展上报</td><td>5 s / 30 s，5 s 节流</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/cq_timeout_diagnostic.h#L30-L34">cq_timeout_diagnostic.h:30</a></td></tr>
+    <tr><td>失败 target 冷却</td><td>100 ms</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L872-L881">worker_pool.cpp:872</a></td></tr>
+    <tr><td>Active setup 线程池</td><td>8</td><td><a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L637">worker_pool.cpp:637</a></td></tr>
+  </tbody>
+</table>
+</section>
+
+<section id="config">
+<h2>7. 配置项（RDMA 相关）</h2>
+<p class="small">默认值取自 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/config.h">config.h</a> 当前快照；环境变量解析见 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/config.cpp">config.cpp</a>。</p>
+<table>
+  <thead><tr><th>环境变量</th><th>默认</th><th>作用 / 影响</th></tr></thead>
+  <tbody>
+    <tr><td><code>MC_GID_INDEX</code> / <code>NCCL_IB_GID_INDEX</code></td><td>-1（自动）</td><td>GID 索引；-1 时自动分级选择并支持故障推进</td></tr>
+    <tr><td><code>MC_IB_PORT</code></td><td>见 config</td><td>端口号；openRdmaDevice 要求 ACTIVE</td></tr>
+    <tr><td><code>MC_PKEY_INDEX</code> / <code>MC_MTU</code> / <code>MC_IB_TC</code> / <code>MC_IB_SL</code> / <code>MC_IB_TIMEOUT</code></td><td>见 config</td><td>QP INIT/RTR/RTS 参数</td></tr>
+    <tr><td><code>MC_NUM_CQ_PER_CTX</code></td><td>1（至少 workers_per_ctx）</td><td>每 context 的 CQ 数；每个 worker 独占一个 CQ</td></tr>
+    <tr><td><code>MC_NUM_COMP_CHANNELS_PER_CTX</code></td><td>1</td><td>完成通道数，用于 async 事件</td></tr>
+    <tr><td><code>MC_MAX_CQE_PER_CTX</code></td><td>4096</td><td>CQ 深度，同时限制在途 WR 总量</td></tr>
+    <tr><td><code>MC_MAX_EP_PER_CTX</code></td><td>65536</td><td>EndpointStore 容量，超出触发 evict</td></tr>
+    <tr><td><code>MC_NUM_QP_PER_EP</code></td><td>2</td><td>每端点 QP 数；握手两侧数量必须一致</td></tr>
+    <tr><td><code>MC_MAX_SGE</code> / <code>MC_MAX_WR</code> / <code>MC_MAX_INLINE</code></td><td>4 / 256 / 64</td><td>QP 能力与单次 post 深度</td></tr>
+    <tr><td><code>MC_MAX_RD_ATOMIC</code> / <code>MC_MAX_DEST_RD_ATOMIC</code></td><td>设备上限截断到 16</td><td>QP 的 RD-atomic 深度</td></tr>
+    <tr><td><code>MC_RDMA_SIGNAL_INTERVAL</code></td><td>1</td><td>&gt;1 时合并 SIGNALED，用 posted FIFO 回收</td></tr>
+    <tr><td><code>MC_WORKERS_PER_CTX</code></td><td>2</td><td>每 context 的 post/poll 线程数</td></tr>
+    <tr><td><code>MC_SLICE_SIZE</code></td><td>65536</td><td>单 slice 最大字节；与 MR 边界共同截断</td></tr>
+    <tr><td><code>MC_RETRY_CNT</code></td><td>9</td><td>slice 最大重试次数</td></tr>
+    <tr><td><code>MC_AUTO_GID_MAX_RETRIES</code></td><td>2</td><td>自动 GID 推进上限</td></tr>
+    <tr><td><code>MC_MAX_MR_SIZE</code></td><td>1 TiB</td><td>单个 MR 上限；注册时按此切块</td></tr>
+    <tr><td><code>MC_RDMA_BIND_ADDRESS</code></td><td>空</td><td>NIC path 使用 RDMA 可达地址，控制面仍用 TCP 地址</td></tr>
+    <tr><td><code>MC_RDMA_NIC_SELECTION</code></td><td>all</td><td><code>local</code>：GPU 内存只注册到拓扑首选 HCA</td></tr>
+    <tr><td><code>MC_RDMA_WRITE_PREFER_DEST_NIC</code></td><td>关闭</td><td>WRITE 从对端 GPU 亲和 HCA 发起</td></tr>
+    <tr><td><code>MC_ENABLE_HCA_PEER_AFFINITY</code> / <code>MC_ENABLE_DEST_DEVICE_AFFINITY</code></td><td>关闭</td><td>选路亲和策略</td></tr>
+    <tr><td><code>MC_RDMA_WORKER_IDLE_SPIN_US</code></td><td>100000</td><td>空闲 worker 自旋时长后 park</td></tr>
+    <tr><td><code>MC_RDMA_RAIL_PAUSE_SECONDS</code></td><td>见 config</td><td>rail 熔断持续时长</td></tr>
+    <tr><td><code>MC_CONN_PAUSE_TTL_MS</code></td><td>0（关闭）</td><td>端点删除后暂停主动重连的时长</td></tr>
+    <tr><td><code>MC_CONTEXT_PAUSE_TTL_MS</code></td><td>5000</td><td>breaker 停用 context 的时长</td></tr>
+    <tr><td><code>MC_ENDPOINT_STORE_TYPE</code></td><td>SIEVE</td><td><code>FIFO</code> / <code>SIEVE</code></td></tr>
+    <tr><td><code>MC_ENABLE_PARALLEL_REG_MR</code> / <code>MC_MAX_CONCURRENT_REG_MR</code></td><td>-1（自动）/ 见 config</td><td>多 NIC 并行注册 MR</td></tr>
+    <tr><td><code>MC_RDMA_NOTIFY_ENABLED</code> 及 <code>MC_RDMA_NOTIFY_*</code></td><td>见 config</td><td>原生 notify QP 开关与槽位/超时</td></tr>
+    <tr><td><code>MC_HANDSHAKE_CONNECT_TIMEOUT</code></td><td>5 s</td><td>TCP 握手连接超时</td></tr>
+    <tr><td><code>MC_MIN_RPC_PORT</code> / <code>MC_MAX_RPC_PORT</code></td><td>15000 / 17000</td><td>控制面 RPC 端口范围</td></tr>
+    <tr><td><code>MC_LOG_RDMA_SLICE_AFFINITY</code> / <code>MC_TRACK_RDMA_POSTED_SLICES</code></td><td>关闭</td><td>选路日志 / posted slice 诊断</td></tr>
+    <tr><td><code>MC_SLICE_TIMEOUT</code></td><td>见 config</td><td>MultiTransport 查询时叠加 TIMEOUT</td></tr>
+    <tr><td><code>MC_IB_PCI_RELAXED_ORDERING</code></td><td>见 config</td><td>是否请求 <code>IBV_ACCESS_RELAXED_ORDERING</code></td></tr>
+  </tbody>
+</table>
+</section>
+
+<section id="errors">
+<h2>8. 错误与返回码</h2>
+
+<h3>8.1 本模块常见返回码</h3>
+<table>
+  <thead><tr><th>返回码 / Status</th><th>出现位置</th><th>含义与上层动作</th></tr></thead>
+  <tbody>
+    <tr><td><code>ERR_CONTEXT</code></td><td>设备/PD/CQ/comp channel 创建、MR 注册</td><td>该 HCA 初始化失败 → disableDevice 或 context inactive</td></tr>
+    <tr><td><code>ERR_ENDPOINT</code></td><td>QP 创建、RTR/RTS、notify 建立</td><td>删除端点，rail 失败计数或本地切换</td></tr>
+    <tr><td><code>ERR_DEVICE_NOT_FOUND</code></td><td>无匹配 HCA、peers 中找不到 NIC</td><td>提交报错；选路时可能继续尝试其他 device</td></tr>
+    <tr><td><code>ERR_ADDRESS_NOT_REGISTERED</code></td><td>地址没有覆盖的 buffer、key 全零</td><td><code>Status::AddressNotRegistered</code>，task 失败</td></tr>
+    <tr><td><code>ERR_REJECT_HANDSHAKE</code></td><td>路径不一致、ready ACK 失效、对端 reply_msg</td><td>重置连接，必要时暂停 rail</td></tr>
+    <tr><td><code>ERR_INVALID_ARGUMENT</code></td><td>QP 数不匹配、GID 解析失败、超 max_mr_size</td><td>直接失败，不重试同一参数</td></tr>
+    <tr><td><code>ERR_METADATA</code></td><td>段描述符查询/发布失败</td><td>提交失败或保持 pending redispatch 重试</td></tr>
+    <tr><td><code>ERR_MEMORY</code> / <code>ERR_SOCKET</code> / <code>ERR_DNS</code> / <code>ERR_MALFORMED_JSON</code></td><td>分配、握手 TCP、DNS、JSON 解码</td><td>握手失败；worker 按 RPC 失败处理</td></tr>
+  </tbody>
+</table>
+
+<h3>8.2 CQE 状态与处置</h3>
+<table>
+  <thead><tr><th>WC 状态</th><th>处置</th></tr></thead>
+  <tbody>
+    <tr><td><code>IBV_WC_SUCCESS</code></td><td>markSuccess；GID token 观察成功</td></tr>
+    <tr><td><code>IBV_WC_WR_FLUSH_ERR</code></td><td>端点销毁时的正常 flush；不算网络错误；可重试则重派</td></tr>
+    <tr><td><code>IBV_WC_RETRY_EXC_ERR</code></td><td>优先 GID 自动恢复；否则换 peer rail / 本地切换</td></tr>
+    <tr><td>本地类错误（LOC_LEN/QP_OP/PROT/ACCESS、MW_BIND 等）</td><td><code>isLocalWcFailure</code> 为真 → <code>handleLocalFailure</code>，换本地 RNIC</td></tr>
+    <tr><td>其余（含 GENERAL_ERR、REM_*）</td><td>远端/路径类 → 换 peer rail，删除端点重派</td></tr>
+  </tbody>
+</table>
+<div class="note">
+<code>IBV_WC_GENERAL_ERR</code> 被刻意排除在“本地故障”之外（<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/worker_pool.cpp#L2565-L2590">cpp:2565</a>），因为 provider 也用它表达广泛的连接/路径失败，误判会掩盖 GID 重探与远端 rail 恢复。
+</div>
+</section>
+
+<section id="tips">
+<h2>9. 阅读与排查建议</h2>
+<ol>
+  <li><b>先看元数据，再看握手，最后看 QP</b>：<code>devices[].gid</code> 为空 → 段描述符被拒；<code>buffers[].rkey</code> 数量与 devices 不一致 → 解码失败；两者正常才继续看握手日志。</li>
+  <li><b>握手失败的关键字</b>：<code>[Handshake]</code>、<code>Invalid peer GID</code>、<code>Peer NIC ... not found</code>、<code>jetty/qp count mismatch</code>、<code>Received stale RDMA ready ACK</code>。</li>
+  <li><b>RTR 失败优先怀疑 GID/MTU/LID</b>：<a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1687-L1701">cpp:1687</a> 的日志同时打印 local/peer GID、lid、mtu、port，可直接比对。</li>
+  <li><b>数据面卡住</b>：先看 <code>CQ completion timeout diagnostic</code> 与 <code>CQ stuck transfer group</code>（需 <code>MC_TRACK_RDMA_POSTED_SLICES=1</code>）；再看是否有 <code>Rail paused</code> / <code>Context breaker tripped</code>。</li>
+  <li><b>本地 vs 远端故障</b>：本地 WC 错误会换 HCA（<code>tryHandoffToAnotherLocalWorker</code>），远端错误换 peer rail；日志里的 <code>local_nic</code> / <code>peer_nic</code> 是判断依据。</li>
+  <li><b>销毁卡住</b>：<code>finishDestroy timed out ... keeping retired endpoint alive</code> 表示 QP 仍有在途 WR；先确认 CQ 是否还在被 poll，再查是否有人删除了 context 但仍有 slice 引用。</li>
+  <li><b>行号会漂移</b>：本文所有链接基于 2026-12-10 的工作区快照；代码更新后请按函数名重新定位，结构图与调用顺序仍然有效。</li>
+</ol>
+
+<table>
+  <thead><tr><th>最常见的“IP/GID”相关问题</th><th>对应代码/配置</th></tr></thead>
+  <tbody>
+    <tr><td>双网卡：控制面能通但 RDMA 建连失败</td><td><code>MC_RDMA_BIND_ADDRESS</code> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L362-L375">cpp:362</a></td></tr>
+    <tr><td>RoCEv2 选错 GID（overlay/link-local）</td><td>自动排序 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/include/transport/rdma_transport/rdma_gid_probe.h#L438-L485">h:438</a>；或显式 <code>MC_GID_INDEX</code></td></tr>
+    <tr><td>对端重启后 QP 号复用导致串话</td><td>ready ACK / QP 号比对 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_endpoint.cpp#L1055-L1065">cpp:1055</a></td></tr>
+    <tr><td>只改了 GID 但 peer 仍用旧值</td><td>GID_CHANGE → 重发段描述符 <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_context.cpp#L1443-L1454">cpp:1443</a></td></tr>
+    <tr><td>GPU 内存只注册在部分 HCA</td><td><code>MC_RDMA_NIC_SELECTION=local</code> <a class="ref" href="file:///D:/commlib/Mooncake/mooncake-transfer-engine/src/transport/rdma_transport/rdma_transport.cpp#L557-L585">cpp:557</a></td></tr>
+  </tbody>
+</table>
+</section>
+</main>
+</div>
+<footer>Mooncake RDMA Transport · API 与调用链 · 基于工作区快照生成</footer>
+</body>
+</html>
