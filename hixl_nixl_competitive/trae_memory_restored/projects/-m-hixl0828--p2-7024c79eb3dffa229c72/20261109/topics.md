@@ -1,1 +1,0 @@
-- [session_id: 6aed3 | topic_summary_time: 2026-11-09 14:25:06] 用户要求将现有 aiv simt urma 的实现方式优化点总结成一份 issue 文档，最终生成了覆盖背景目标、端到端数据流、现行实现细节、15 条优化点清单、参数硬约束、已知限制、验证判据和后续 Backlog 的完整 issue 文档，所有内容均对齐了 hixl_aiv_op_simt_urma.h、hixl_aiv_op_simt_entry.asc 等相关源码文件。
