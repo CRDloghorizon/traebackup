@@ -128,14 +128,33 @@ if [[ -z "${HCOMM_LIB}" ]]; then
   done
 fi
 
+# securec.h inlines memset_s, so the probe needs libc_sec at link time.
+SEC_LIB_DIR=""
+for candidate in "${HCOMM_LIB:-}" /usr/local/Ascend/cann-*/aarch64-linux/lib64 \
+                 /usr/local/Ascend/ascend-toolkit/latest/lib64 \
+                 /usr/local/Ascend/driver/lib64 /usr/lib64 /usr/local/lib64; do
+  [[ -n "${candidate}" ]] || continue
+  if ls "${candidate}"/libc_sec.so* >/dev/null 2>&1; then
+    SEC_LIB_DIR="${candidate}"
+    break
+  fi
+done
+
 if [[ ${#HCOMM_INCS[@]} -eq 0 ]]; then
   echo "hcomm include: <not found>"
 else
   for dir in "${HCOMM_INCS[@]}"; do echo "hcomm include: ${dir}"; done
 fi
 echo "hcomm lib dir: ${HCOMM_LIB:-<not found>}"
+echo "securec lib dir: ${SEC_LIB_DIR:-<not found>}"
+if [[ -z "${SEC_LIB_DIR}" ]]; then
+  echo "WARNING: libc_sec.so not found; add -L<dir> for it if the link fails" >&2
+fi
 if [[ -n "${HCOMM_LIB}" ]]; then
   export LD_LIBRARY_PATH="${HCOMM_LIB}:${LD_LIBRARY_PATH:-}"
+fi
+if [[ -n "${SEC_LIB_DIR}" ]]; then
+  export LD_LIBRARY_PATH="${SEC_LIB_DIR}:${LD_LIBRARY_PATH:-}"
 fi
 
 PROBE="${OUT}/hcomm_probe"
@@ -158,7 +177,8 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
   for dir in "${HCOMM_INCS[@]}"; do INC_FLAGS+=("-I${dir}"); done
   g++ -std=c++17 -O0 -g "${SCRIPT_DIR}/hcomm_probe.cpp" \
       "${INC_FLAGS[@]}" ${HCOMM_LIB:+-L"${HCOMM_LIB}"} \
-      -lhcomm -lascendcl -ldl -lpthread -o "${PROBE}" \
+      ${SEC_LIB_DIR:+-L"${SEC_LIB_DIR}"} \
+      -lhcomm -lascendcl -lc_sec -ldl -lpthread -o "${PROBE}" \
       > "${OUT}/01_build.log" 2>&1
   if [[ $? -ne 0 ]]; then
     echo "ERROR: probe build failed, see ${OUT}/01_build.log" >&2
