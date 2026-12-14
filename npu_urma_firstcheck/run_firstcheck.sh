@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# First-check driver for the TENT npu_urma backend (run on a 950/960 NPU host).
+#
+# It builds hcomm_probe.cpp, dumps the driver state the backend depends on,
+# runs a device<->device pair and a device<->host pair, and prints a verdict
+# for every item of the "真机首验清单".
+#
+# Item mapping:
+#   [ITEM1] NBI one-sided read/write on a UB CTP host channel
+#   [ITEM2] memory registered after the channel is READY (visibility)
+#   [ITEM3] HcommChannelGetStatus timing/status codes, listen port range
+#   [ITEM4] HcommEndpointGetListenPort, exchangeAllMems exposure
+#   [ITEM5] EID byte-6 decoding and scale-out mask
+#   [ITEM6] dcmiv2_* / dsmi(62,3) signatures and struct layouts
+#   [ITEM7] cancellation semantics with thread == 0
+#
+# Usage:
+#   ./run_firstcheck.sh [--device 0] [--hcomm-inc DIR] [--hcomm-lib DIR]
+#                       [--skip-build] [--skip-pairs]
+#
+# Environment overrides: HCOMM_INC, HCOMM_LIB, DEV_ID.
+
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DEV_ID="${DEV_ID:-0}"
+HCOMM_INC="${HCOMM_INC:-}"
+HCOMM_LIB="${HCOMM_LIB:-}"
+SKIP_BUILD=0
+SKIP_PAIRS=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --device) DEV_ID="$2"; shift 2 ;;
+    --hcomm-inc) HCOMM_INC="$2"; shift 2 ;;
+    --hcomm-lib) HCOMM_LIB="$2"; shift 2 ;;
+    --skip-build) SKIP_BUILD=1; shift ;;
+    --skip-pairs) SKIP_PAIRS=1; shift ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+OUT="${SCRIPT_DIR}/firstcheck_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$OUT"
+echo "report directory: $OUT"
+
+# --------------------------------------------------------------------------
+# 1. environment
+# --------------------------------------------------------------------------
+{
+  echo "== uname =="; uname -a
+  echo "== date =="; date
+  echo "== ASCEND_RT_VISIBLE_DEVICES =="; echo "${ASCEND_RT_VISIBLE_DEVICES:-<unset>}"
+  echo "== HCCL_COMM_PORT_RANGE =="; echo "${HCCL_COMM_PORT_RANGE:-<unset>}"
+  echo "== npu-smi =="; (command -v npu-smi >/dev/null && npu-smi info) || echo "<npu-smi missing>"
+  echo "== hccn.conf =="; (head -n 40 /etc/hccn.conf 2>/dev/null) || echo "<no /etc/hccn.conf>"
+  echo "== urma_admin show =="; (/usr/local/sbin/urma_admin show 2>&1 || urma_admin show 2>&1) || echo "<urma_admin missing>"
+  echo "== hccn_tool link =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -link -g) || echo "<hccn_tool missing>"
+  echo "== hccn_tool ip =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -ip -g) || echo "<hccn_tool missing>"
+  echo "== listening sockets =="; (ss -ltnp 2>/dev/null | head -n 40) || echo "<ss missing>"
+  echo "== libs =="; ls -l /usr/local/Ascend/driver/lib64/driver/libdrvdsmi_host.so 2>/dev/null; ldconfig -p 2>/dev/null | grep -E "libdcmi|libacl_rt|libhcomm" || true
+} > "${OUT}/00_environment.log" 2>&1
+
+# --------------------------------------------------------------------------
+# 2. locate hcomm and build the probe
+# --------------------------------------------------------------------------
+if [[ -z "${HCOMM_INC}" ]]; then
+  for candidate in /usr/local/Ascend/ascend-toolkit/latest/include /usr/local/Ascend/hcomm/include /usr/include/hcomm "${SCRIPT_DIR}/../../hcomm/include"; do
+    if [[ -f "${candidate}/hcomm_res.h" ]]; then HCOMM_INC="${candidate}"; break; fi
+  done
+fi
+if [[ -z "${HCOMM_LIB}" ]]; then
+  for candidate in /usr/local/Ascend/ascend-toolkit/latest/lib64 /usr/local/Ascend/hcomm/lib64 /usr/lib64; do
+    if [[ -d "${candidate}" ]]; then HCOMM_LIB="${candidate}"; break; fi
+  done
+fi
+
+echo "hcomm include: ${HCOMM_INC:-<not found>}"
+echo "hcomm lib dir: ${HCOMM_LIB:-<not found>}"
+
+PROBE="${OUT}/hcomm_probe"
+if [[ "${SKIP_BUILD}" -eq 0 ]]; then
+  if [[ -z "${HCOMM_INC}" ]]; then
+    echo "ERROR: hcomm headers not found; pass --hcomm-inc" >&2
+    exit 3
+  fi
+  g++ -std=c++17 -O0 -g "${SCRIPT_DIR}/hcomm_probe.cpp" \
+      -I"${HCOMM_INC}" ${HCOMM_LIB:+-L"${HCOMM_LIB}"} \
+      -lhcomm -lascendcl -ldl -lpthread -o "${PROBE}" \
+      > "${OUT}/01_build.log" 2>&1
+  if [[ $? -ne 0 ]]; then
+    echo "ERROR: probe build failed, see ${OUT}/01_build.log" >&2
+    tail -n 30 "${OUT}/01_build.log" >&2
+    exit 4
+  fi
+  echo "probe built: ${PROBE}"
+fi
+
+# --------------------------------------------------------------------------
+# 3. static scenarios
+# --------------------------------------------------------------------------
+"${PROBE}" env > "${OUT}/02_env.log" 2>&1
+echo "env scenario exit=$?"
+"${PROBE}" eid --device "${DEV_ID}" > "${OUT}/03_eid.log" 2>&1
+echo "eid scenario exit=$?"
+
+# --------------------------------------------------------------------------
+# 4. peer scenarios
+# --------------------------------------------------------------------------
+run_pair() {
+  local name="$1" server_placement="$2" client_placement="$3" oob_port="$4" channel="$5"
+  "${PROBE}" server "${oob_port}" "${channel}" --placement "${server_placement}" \
+      --device "${DEV_ID}" > "${OUT}/10_${name}_server.log" 2>&1 &
+  local server_pid=$!
+  sleep 1
+  "${PROBE}" client 127.0.0.1 "${oob_port}" "${channel}" \
+      --placement "${client_placement}" --device "${DEV_ID}" \
+      > "${OUT}/11_${name}_client.log" 2>&1
+  local client_rc=$?
+  wait "${server_pid}"
+  local server_rc=$?
+  echo "pair ${name}: server_rc=${server_rc} client_rc=${client_rc}"
+}
+
+if [[ "${SKIP_PAIRS}" -eq 0 ]]; then
+  # NPU <-> NPU: both endpoints on the device.
+  run_pair npu_npu device device 19501 probe-npunpu
+  # NPU <-> CPU: the client endpoint sits on the host UB device.
+  run_pair npu_cpu device host 19502 probe-npucpu
+fi
+
+# --------------------------------------------------------------------------
+# 5. verdict
+# --------------------------------------------------------------------------
+verdict() {
+  local item="$1" pattern="$2" file="$3" expect="$4"
+  if grep -qE "${pattern}" "${file}" 2>/dev/null; then
+    echo "[ITEM${item}] PASS  (${expect})"
+  else
+    echo "[ITEM${item}] CHECK (${expect}) — see ${file}"
+  fi
+}
+
+echo
+echo "===== first-check verdict ====="
+verdict 1 'HcommWriteNbiOnThread rc=0' "${OUT}/10_npu_npu_server.log" "NBI write accepted on UB CTP"
+verdict 1 'read drain rc=0' "${OUT}/11_npu_npu_client.log" "NBI read drained on UB CTP"
+verdict 1 'mismatches=0' "${OUT}/10_npu_npu_server.log" "peer write landed correctly"
+verdict 2 '=> memory registered after READY' "${OUT}/11_npu_npu_client.log" "late registration visibility decided"
+verdict 3 'final_status=0' "${OUT}/10_npu_npu_server.log" "handshake reached READY"
+verdict 4 'HcommEndpointGetListenPort rc=0' "${OUT}/10_npu_npu_server.log" "listen port reported"
+verdict 4 'HcommChannelGetRemoteMems rc=0' "${OUT}/10_npu_npu_server.log" "exchangeAllMems exposure listed"
+verdict 5 'dev eid=' "${OUT}/03_eid.log" "device EIDs decoded"
+verdict 5 'host dev=' "${OUT}/03_eid.log" "host EIDs parsed from urma_admin"
+verdict 6 'device EIDs discovered=[1-9]' "${OUT}/03_eid.log" "dcmiv2 EID enumeration works"
+verdict 6 'dsmi_get_device_info\(62,3\) rc=0' "${OUT}/03_eid.log" "DSMI UB device name works"
+verdict 7 'HcommThreadAbort\(thread=0\) rc=' "${OUT}/10_npu_npu_server.log" "abort semantics observed"
+
+echo
+echo "full logs: ${OUT}"
+echo "NOTE: ITEM2/ITEM5/ITEM6 need a human reading the logs; ITEM1 failing means"
+echo "      the data path must not use NBI on UB CTP (blocking for the backend)."

@@ -26,3 +26,8 @@
 
 # Trae 会话记忆还原产物：本地数据，不入库（放在最后以覆盖前面的白名单）
 hixl_nixl_competitive/trae_memory_restored/
+
+# NPU URMA 真机首验探针：例外放行（放在最后以覆盖前面的 * 规则）
+!npu_urma_firstcheck/
+!npu_urma_firstcheck/*.cpp
+!npu_urma_firstcheck/*.sh
