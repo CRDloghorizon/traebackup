@@ -15,25 +15,38 @@
 #   [ITEM7] cancellation semantics with thread == 0
 #
 # Usage:
-#   ./run_firstcheck.sh [--device 0] [--hcomm-inc DIR] [--hcomm-lib DIR]
-#                       [--skip-build] [--skip-pairs]
+#   ./run_firstcheck.sh [--device 0] [--hcomm-inc DIR]... [--hcomm-lib DIR]
+#                       [--probe BINARY] [--skip-build] [--skip-pairs]
 #
-# Environment overrides: HCOMM_INC, HCOMM_LIB, DEV_ID.
+# --hcomm-inc may be repeated. The hcomm headers are usually installed in
+# their own subdirectory (for example
+# /usr/local/Ascend/cann-9.3.0/aarch64-linux/include/hcomm) while
+# hcomm_primitives.h pulls acl/acl_rt.h and securec.h from the toolkit include
+# root, so both directories are needed. Without --hcomm-inc the script searches
+# the usual CANN locations and adds the include root that contains
+# acl/acl_rt.h automatically.
+#
+# --probe reuses an already built hcomm_probe binary and skips the build.
+#
+# Environment overrides: HCOMM_INC (single dir), HCOMM_LIB, DEV_ID.
 
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEV_ID="${DEV_ID:-0}"
-HCOMM_INC="${HCOMM_INC:-}"
+HCOMM_INCS=()
+[[ -n "${HCOMM_INC:-}" ]] && HCOMM_INCS+=("${HCOMM_INC}")
 HCOMM_LIB="${HCOMM_LIB:-}"
+PROBE_OVERRIDE=""
 SKIP_BUILD=0
 SKIP_PAIRS=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --device) DEV_ID="$2"; shift 2 ;;
-    --hcomm-inc) HCOMM_INC="$2"; shift 2 ;;
+    --hcomm-inc) HCOMM_INCS+=("$2"); shift 2 ;;
     --hcomm-lib) HCOMM_LIB="$2"; shift 2 ;;
+    --probe) PROBE_OVERRIDE="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --skip-pairs) SKIP_PAIRS=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -64,28 +77,87 @@ echo "report directory: $OUT"
 # --------------------------------------------------------------------------
 # 2. locate hcomm and build the probe
 # --------------------------------------------------------------------------
-if [[ -z "${HCOMM_INC}" ]]; then
-  for candidate in /usr/local/Ascend/ascend-toolkit/latest/include /usr/local/Ascend/hcomm/include /usr/include/hcomm "${SCRIPT_DIR}/../../hcomm/include"; do
-    if [[ -f "${candidate}/hcomm_res.h" ]]; then HCOMM_INC="${candidate}"; break; fi
+add_include() {
+  local dir="$1"
+  [[ -d "${dir}" ]] || return 0
+  local existing
+  for existing in "${HCOMM_INCS[@]:-}"; do
+    [[ "${existing}" == "${dir}" ]] && return 0
   done
-fi
-if [[ -z "${HCOMM_LIB}" ]]; then
-  for candidate in /usr/local/Ascend/ascend-toolkit/latest/lib64 /usr/local/Ascend/hcomm/lib64 /usr/lib64; do
-    if [[ -d "${candidate}" ]]; then HCOMM_LIB="${candidate}"; break; fi
+  HCOMM_INCS+=("${dir}")
+}
+
+if [[ ${#HCOMM_INCS[@]} -eq 0 ]]; then
+  for candidate in \
+      /usr/local/Ascend/cann-*/aarch64-linux/include/hcomm \
+      /usr/local/Ascend/cann-*/aarch64-linux/include \
+      /usr/local/Ascend/ascend-toolkit/latest/include/hcomm \
+      /usr/local/Ascend/ascend-toolkit/latest/include \
+      /usr/local/Ascend/hcomm/include \
+      /usr/include/hcomm \
+      "${SCRIPT_DIR}/../../hcomm/include"; do
+    if [[ -f "${candidate}/hcomm_res.h" ]]; then add_include "${candidate}"; fi
   done
 fi
 
-echo "hcomm include: ${HCOMM_INC:-<not found>}"
+if [[ ${#HCOMM_INCS[@]} -eq 0 ]]; then
+  found="$(find /usr/local/Ascend /usr/local/hcomm /opt /usr/include \
+              -name hcomm_res.h 2>/dev/null | head -n 1)"
+  if [[ -n "${found}" ]]; then add_include "$(dirname "${found}")"; fi
+fi
+
+# hcomm_primitives.h includes acl/acl_rt.h and securec.h, which live in the
+# toolkit include root rather than next to the hcomm headers.
+for dir in "${HCOMM_INCS[@]:-}"; do
+  parent="$(dirname "${dir}")"
+  if [[ -f "${parent}/acl/acl_rt.h" ]]; then add_include "${parent}"; fi
+done
+for candidate in /usr/local/Ascend/cann-*/aarch64-linux/include \
+                 /usr/local/Ascend/ascend-toolkit/latest/include; do
+  if [[ -f "${candidate}/acl/acl_rt.h" ]]; then add_include "${candidate}"; fi
+done
+
+if [[ -z "${HCOMM_LIB}" ]]; then
+  for candidate in /usr/local/Ascend/cann-*/aarch64-linux/lib64 \
+                   /usr/local/Ascend/ascend-toolkit/latest/lib64 \
+                   /usr/local/Ascend/hcomm/lib64 /usr/lib64 /usr/local/lib64; do
+    if ls "${candidate}"/libhcomm.so* >/dev/null 2>&1; then
+      HCOMM_LIB="${candidate}"
+      break
+    fi
+  done
+fi
+
+if [[ ${#HCOMM_INCS[@]} -eq 0 ]]; then
+  echo "hcomm include: <not found>"
+else
+  for dir in "${HCOMM_INCS[@]}"; do echo "hcomm include: ${dir}"; done
+fi
 echo "hcomm lib dir: ${HCOMM_LIB:-<not found>}"
+if [[ -n "${HCOMM_LIB}" ]]; then
+  export LD_LIBRARY_PATH="${HCOMM_LIB}:${LD_LIBRARY_PATH:-}"
+fi
 
 PROBE="${OUT}/hcomm_probe"
-if [[ "${SKIP_BUILD}" -eq 0 ]]; then
-  if [[ -z "${HCOMM_INC}" ]]; then
-    echo "ERROR: hcomm headers not found; pass --hcomm-inc" >&2
+if [[ -n "${PROBE_OVERRIDE}" ]]; then
+  if [[ ! -x "${PROBE_OVERRIDE}" ]]; then
+    echo "ERROR: --probe binary is not executable: ${PROBE_OVERRIDE}" >&2
     exit 3
   fi
+  PROBE="${PROBE_OVERRIDE}"
+  SKIP_BUILD=1
+  echo "using prebuilt probe: ${PROBE}"
+fi
+
+if [[ "${SKIP_BUILD}" -eq 0 ]]; then
+  if [[ ${#HCOMM_INCS[@]} -eq 0 ]]; then
+    echo "ERROR: hcomm headers not found; pass --hcomm-inc (repeatable)" >&2
+    exit 3
+  fi
+  INC_FLAGS=()
+  for dir in "${HCOMM_INCS[@]}"; do INC_FLAGS+=("-I${dir}"); done
   g++ -std=c++17 -O0 -g "${SCRIPT_DIR}/hcomm_probe.cpp" \
-      -I"${HCOMM_INC}" ${HCOMM_LIB:+-L"${HCOMM_LIB}"} \
+      "${INC_FLAGS[@]}" ${HCOMM_LIB:+-L"${HCOMM_LIB}"} \
       -lhcomm -lascendcl -ldl -lpthread -o "${PROBE}" \
       > "${OUT}/01_build.log" 2>&1
   if [[ $? -ne 0 ]]; then
