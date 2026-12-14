@@ -829,10 +829,20 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     item(1, "read drain rc=" + std::to_string(read_drain) + " elapsed_ms=" +
                 std::to_string((nowNs() - read_start) / 1000000));
 
-    // [ITEM7] cancellation semantics with thread == 0.
-    rc = HcommThreadAbort(0, 1000);
-    item(7, "HcommThreadAbort(thread=0) rc=" + std::to_string(rc) +
-                " (5 == HCOMM_E_NOT_SUPPORT is expected)");
+    // [ITEM7] cancellation semantics with thread == 0. Older installed hcomm
+    // headers do not declare HcommThreadAbort, so resolve it at runtime
+    // instead of failing the whole build.
+    using ThreadAbortFn = int32_t (*)(ThreadHandle, uint32_t);
+    void* abort_symbol = dlsym(RTLD_DEFAULT, "HcommThreadAbort");
+    if (abort_symbol == nullptr) {
+        item(7, "HcommThreadAbort is not exported by this hcomm build "
+                "(older headers/library); cancellation must not rely on it");
+    } else {
+        auto abort_fn = reinterpret_cast<ThreadAbortFn>(abort_symbol);
+        const int32_t abort_rc = abort_fn(0, 1000);
+        item(7, "HcommThreadAbort(thread=0) rc=" + std::to_string(abort_rc) +
+                    " (5 == HCOMM_E_NOT_SUPPORT is expected)");
+    }
 
     // [ITEM2] late registration: the server registers a new buffer after the
     // channel is ready and the client tries to write into it. The client
