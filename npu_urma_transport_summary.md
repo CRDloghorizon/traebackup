@@ -62,6 +62,21 @@
 6. `dcmiv2_*` / `dsmi 62/3` 的实际签名与结构体布局（本实现按 hixl/hcomm 的用法手写，需与驱动核对）。
 7. 取消语义：host 数据面 `thread=0`，`HcommThreadAbort` 不适用，取消仅能阻止未提交部分。
 
+## 5.1 真机首验进展（2026-12-15）
+
+探针：`CRDloghorizon/traebackup` 仓库的 `npu_urma_firstcheck/`（`hcomm_probe.cpp` + `run_firstcheck.sh`），独立于 TENT 编译运行。
+
+已确认：
+
+- 机器上 CANN 9.3.0 目录下的 hcomm 头文件属于 **9.2.0 世代**（缺 `HcommThreadAbort`、`hcomm_exception.h`、`HcommMemHostMap2Dev/UnmapFromDev` 与异常回调）；后端用到的接口、枚举值、结构体字段两版完全一致，**无需改代码**。
+- hcomm 头经 `securec.h` 内联引入 `memset_s`，由 `libc_sec.so` 提供 → 真实适配层必须链接 `libc_sec`（`tent_xport_npu_urma` 已加 `find_library(c_sec)`）。
+- **hcomm 不支持同卡同 EID 的自回环建链** → 两端必须是不同 endpoint（两张卡或两台机器）；后端 `NpuUrmaEndpoint::connect()` 已显式拒绝“远端 endpoint == 本地 endpoint”。
+- `env` / `eid` 场景通过：ACL 设备枚举、DCMI EID 列表、DSMI `62/3` UB 设备名、`urma_admin show` 解析均正常 → `driver_probe` 的函数签名与结构体布局假设在真机成立。
+
+待验证：ITEM1（NBI 单边读写是否完成，**阻塞项**）、ITEM2（建链后新增注册内存是否可见）、ITEM3（握手耗时与端口冲突）、ITEM4（listen port 与 `exchangeAllMems` 暴露面）。
+
+探针健壮性：SIGALRM 看门狗（`PROBE_WATCHDOG_SEC`，默认 180s）、OOB 套接字 60s 超时、每个可能阻塞调用前的 `-> 调用名` 进度标记、服务端“先监听再慢活”+ 客户端重试 60s、驱动脚本外层 `timeout`（`PROBE_TIMEOUT_SEC`，默认 240s）。
+
 ## 6. 构建与测试（Linux）
 
 ```bash
