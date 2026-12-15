@@ -24,6 +24,9 @@
 !*.py
 !*.h
 
+# 演示文稿（PPT）
+!*.pptx
+
 # Trae 会话记忆还原产物：本地数据，不入库（放在最后以覆盖前面的白名单）
 hixl_nixl_competitive/trae_memory_restored/
 
