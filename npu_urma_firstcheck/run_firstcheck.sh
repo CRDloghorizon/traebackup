@@ -57,6 +57,19 @@ OUT="${SCRIPT_DIR}/firstcheck_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$OUT"
 echo "report directory: $OUT"
 
+# Backstop so a stuck hcomm call can never block the whole run. The probe has
+# its own watchdog (PROBE_WATCHDOG_SEC, default 180); this outer limit must be
+# larger than that.
+PROBE_TIMEOUT_SEC="${PROBE_TIMEOUT_SEC:-240}"
+
+run_probe() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "${PROBE_TIMEOUT_SEC}" "$@"
+  else
+    "$@"
+  fi
+}
+
 # --------------------------------------------------------------------------
 # 1. environment
 # --------------------------------------------------------------------------
@@ -191,9 +204,9 @@ fi
 # --------------------------------------------------------------------------
 # 3. static scenarios
 # --------------------------------------------------------------------------
-"${PROBE}" env > "${OUT}/02_env.log" 2>&1
+run_probe "${PROBE}" env > "${OUT}/02_env.log" 2>&1
 echo "env scenario exit=$?"
-"${PROBE}" eid --device "${DEV_ID}" > "${OUT}/03_eid.log" 2>&1
+run_probe "${PROBE}" eid --device "${DEV_ID}" > "${OUT}/03_eid.log" 2>&1
 echo "eid scenario exit=$?"
 
 # --------------------------------------------------------------------------
@@ -201,11 +214,11 @@ echo "eid scenario exit=$?"
 # --------------------------------------------------------------------------
 run_pair() {
   local name="$1" server_placement="$2" client_placement="$3" oob_port="$4" channel="$5"
-  "${PROBE}" server "${oob_port}" "${channel}" --placement "${server_placement}" \
+  run_probe "${PROBE}" server "${oob_port}" "${channel}" --placement "${server_placement}" \
       --device "${DEV_ID}" > "${OUT}/10_${name}_server.log" 2>&1 &
   local server_pid=$!
   sleep 1
-  "${PROBE}" client 127.0.0.1 "${oob_port}" "${channel}" \
+  run_probe "${PROBE}" client 127.0.0.1 "${oob_port}" "${channel}" \
       --placement "${client_placement}" --device "${DEV_ID}" \
       > "${OUT}/11_${name}_client.log" 2>&1
   local client_rc=$?

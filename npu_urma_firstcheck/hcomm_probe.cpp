@@ -31,8 +31,10 @@
 
 #include <dlfcn.h>
 #include <arpa/inet.h>
+#include <csignal>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -66,6 +68,36 @@ void say(const std::string& line) {
 void item(int number, const std::string& line) {
     std::printf("[ITEM%d] %s\n", number, line.c_str());
     std::fflush(stdout);
+}
+
+// Progress marker printed right before a call that may block, so the last log
+// line identifies the stuck call.
+void entering(const char* what) {
+    std::printf("%s -> %s\n", g_prefix.c_str(), what);
+    std::fflush(stdout);
+}
+
+// hcomm drain/fence and the OOB socket have no timeout of their own; a peer
+// that never completes must not hang the whole run.
+void watchdogHandler(int) {
+    const char message[] =
+        "[probe] WATCHDOG: no progress within the timeout, aborting\n";
+    const ssize_t written = ::write(STDERR_FILENO, message, sizeof(message) - 1);
+    (void)written;
+    ::_exit(124);
+}
+
+void armWatchdog(unsigned seconds) {
+    std::signal(SIGALRM, watchdogHandler);
+    ::alarm(seconds);
+}
+
+void setSocketTimeout(int fd, int seconds) {
+    timeval tv{};
+    tv.tv_sec = seconds;
+    tv.tv_usec = 0;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 }
 
 uint64_t nowNs() {
@@ -595,6 +627,11 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
             const std::string& channel_name, bool host_placement,
             const std::string& eid_override, int32_t user_dev_id) {
     g_prefix = is_server ? "[server]" : "[client]";
+    unsigned watchdog_seconds = 180;
+    if (const char* env = std::getenv("PROBE_WATCHDOG_SEC")) {
+        watchdog_seconds = static_cast<unsigned>(std::atoi(env));
+    }
+    armWatchdog(watchdog_seconds);
 
     if (aclInit(nullptr) != ACL_SUCCESS) {
         say("aclInit failed");
@@ -618,6 +655,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     if (rc != 0 || endpoint == nullptr) return 3;
 
     uint32_t listen_port = 0;
+    entering("HcommEndpointGetListenPort");
     rc = HcommEndpointGetListenPort(endpoint, &listen_port);
     item(4, "HcommEndpointGetListenPort rc=" + std::to_string(rc) +
                 " port=" + std::to_string(listen_port));
@@ -652,6 +690,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
 
     // Out-of-band exchange of the endpoint identity.
     int oob = -1;
+    entering(is_server ? "OOB accept" : "OOB connect");
     if (is_server) {
         const int listener = listenOob(oob_port);
         if (listener < 0) {
@@ -667,6 +706,8 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
         say("OOB connection failed");
         return 5;
     }
+    // A peer that stops talking must not block the rendezvous forever.
+    setSocketTimeout(oob, 30);
 
     const std::string hello =
         "HELLO eid=" + local.eid_hex + " loc=" +
@@ -722,6 +763,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     channel_desc.channelName = channel_name.c_str();
 
     ChannelHandle channel = 0;
+    entering("HcommChannelCreate");
     rc = HcommChannelCreate(endpoint, COMM_ENGINE_CPU, &channel_desc, 1,
                             &channel);
     item(3, "HcommChannelCreate rc=" + std::to_string(rc) +
@@ -733,6 +775,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     const uint64_t start_ns = nowNs();
     int polls = 0;
     int32_t status = -1;
+    entering("HcommChannelGetStatus loop");
     while (true) {
         ++polls;
         rc = HcommChannelGetStatus(&channel, 1, &status);
@@ -749,6 +792,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     uint32_t remote_mem_count = 0;
     CommMem* remote_mems = nullptr;
     char** remote_tags = nullptr;
+    entering("HcommChannelGetRemoteMems");
     rc = HcommChannelGetRemoteMems(channel, &remote_mem_count, &remote_mems,
                                    &remote_tags);
     item(4, "HcommChannelGetRemoteMems rc=" + std::to_string(rc) +
@@ -795,12 +839,14 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     }
     const uint64_t peer_host =
         std::strtoull(peer_host_addr.c_str(), nullptr, 10);
+    entering("HcommWriteNbiOnThread");
     rc = HcommWriteNbiOnThread(0, channel,
                                reinterpret_cast<void*>(peer_host),
                                reinterpret_cast<const void*>(host_buffer),
                                kLength);
     item(1, "HcommWriteNbiOnThread rc=" + std::to_string(rc));
     const uint64_t drain_start = nowNs();
+    entering("HcommChannelDrainOnThread (write)");
     const int32_t drain_rc = HcommChannelDrainOnThread(0, channel);
     item(1, "HcommChannelDrainOnThread rc=" + std::to_string(drain_rc) +
                 " elapsed_ms=" +
@@ -810,6 +856,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     // The peer verifies our write; we verify the peer's write.
     std::string line;
     if (recvLine(oob, line)) say("peer write report: " + line);
+    entering("HcommChannelFenceOnThread");
     rc = HcommChannelFenceOnThread(0, channel);
     item(1, "HcommChannelFenceOnThread rc=" + std::to_string(rc));
     const size_t peer_seed = is_server ? 22 : 11;
@@ -821,10 +868,12 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
 
     // [ITEM1] one-sided READ from the peer's host buffer.
     const uint64_t read_start = nowNs();
+    entering("HcommReadNbiOnThread");
     rc = HcommReadNbiOnThread(0, channel, reinterpret_cast<void*>(host_buffer),
                               reinterpret_cast<const void*>(peer_host),
                               kLength);
     item(1, "HcommReadNbiOnThread rc=" + std::to_string(rc));
+    entering("HcommChannelDrainOnThread (read)");
     const int32_t read_drain = HcommChannelDrainOnThread(0, channel);
     item(1, "read drain rc=" + std::to_string(read_drain) + " elapsed_ms=" +
                 std::to_string((nowNs() - read_start) / 1000000));
@@ -915,6 +964,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     }
 
     (void)HcommChannelFenceOnThread(0, channel);
+    entering("HcommChannelDestroy");
     rc = HcommChannelDestroy(&channel, 1);
     item(3, "HcommChannelDestroy rc=" + std::to_string(rc));
     if (host_handle != nullptr) (void)HcommMemUnreg(endpoint, host_handle);
