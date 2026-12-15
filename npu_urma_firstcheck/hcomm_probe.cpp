@@ -430,6 +430,21 @@ int connectOob(const std::string& host, uint16_t port) {
     return fd;
 }
 
+// The server needs seconds to create its endpoint and register memory before
+// it can talk, so the client must keep retrying instead of failing on the
+// first refused connection.
+int connectOobWithRetry(const std::string& host, uint16_t port,
+                        int timeout_sec) {
+    const uint64_t deadline =
+        nowNs() + static_cast<uint64_t>(timeout_sec) * 1000000000ULL;
+    while (true) {
+        const int fd = connectOob(host, port);
+        if (fd >= 0) return fd;
+        if (nowNs() >= deadline) return -1;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+}
+
 bool sendLine(int fd, const std::string& line) {
     const std::string payload = line + "\n";
     size_t sent = 0;
@@ -633,6 +648,19 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     }
     armWatchdog(watchdog_seconds);
 
+    // Listen before the slow part: creating the endpoint and registering
+    // memory takes seconds, and a client that connects too early would be
+    // refused and give up.
+    int oob_listener = -1;
+    if (is_server) {
+        oob_listener = listenOob(oob_port);
+        if (oob_listener < 0) {
+            say("cannot listen on OOB port " + std::to_string(oob_port));
+            return 5;
+        }
+        say("OOB listening on port " + std::to_string(oob_port));
+    }
+
     if (aclInit(nullptr) != ACL_SUCCESS) {
         say("aclInit failed");
         return 2;
@@ -692,22 +720,17 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     int oob = -1;
     entering(is_server ? "OOB accept" : "OOB connect");
     if (is_server) {
-        const int listener = listenOob(oob_port);
-        if (listener < 0) {
-            say("cannot listen on OOB port");
-            return 5;
-        }
-        oob = ::accept(listener, nullptr, nullptr);
-        ::close(listener);
+        oob = ::accept(oob_listener, nullptr, nullptr);
+        ::close(oob_listener);
     } else {
-        oob = connectOob(oob_host, oob_port);
+        oob = connectOobWithRetry(oob_host, oob_port, 60);
     }
     if (oob < 0) {
         say("OOB connection failed");
         return 5;
     }
     // A peer that stops talking must not block the rendezvous forever.
-    setSocketTimeout(oob, 30);
+    setSocketTimeout(oob, 60);
 
     const std::string hello =
         "HELLO eid=" + local.eid_hex + " loc=" +
