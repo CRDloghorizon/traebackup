@@ -15,8 +15,17 @@
 #   [ITEM7] cancellation semantics with thread == 0
 #
 # Usage:
-#   ./run_firstcheck.sh [--device 0] [--hcomm-inc DIR]... [--hcomm-lib DIR]
+#   ./run_firstcheck.sh [--device 0] [--server-device N] [--client-device N]
+#                       [--client-host IP] [--hcomm-inc DIR]... [--hcomm-lib DIR]
 #                       [--probe BINARY] [--skip-build] [--skip-pairs]
+#
+# A channel needs two distinct endpoints: hcomm does not support a same-card
+# self-loopback channel, so the server and the client must use different
+# devices (--server-device / --client-device) or run on different machines.
+# Defaults are device 0 on both sides, which is expected to fail; the script
+# warns about it. For a real two-machine run, start the server probe on one
+# machine and the client probe on the other by hand; --client-host only
+# selects the address the client dials for the rendezvous.
 #
 # --hcomm-inc may be repeated. The hcomm headers are usually installed in
 # their own subdirectory (for example
@@ -34,6 +43,9 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEV_ID="${DEV_ID:-0}"
+SERVER_DEV=""
+CLIENT_DEV=""
+CLIENT_HOST="127.0.0.1"
 HCOMM_INCS=()
 [[ -n "${HCOMM_INC:-}" ]] && HCOMM_INCS+=("${HCOMM_INC}")
 HCOMM_LIB="${HCOMM_LIB:-}"
@@ -44,6 +56,9 @@ SKIP_PAIRS=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --device) DEV_ID="$2"; shift 2 ;;
+    --server-device) SERVER_DEV="$2"; shift 2 ;;
+    --client-device) CLIENT_DEV="$2"; shift 2 ;;
+    --client-host) CLIENT_HOST="$2"; shift 2 ;;
     --hcomm-inc) HCOMM_INCS+=("$2"); shift 2 ;;
     --hcomm-lib) HCOMM_LIB="$2"; shift 2 ;;
     --probe) PROBE_OVERRIDE="$2"; shift 2 ;;
@@ -56,6 +71,16 @@ done
 OUT="${SCRIPT_DIR}/firstcheck_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "$OUT"
 echo "report directory: $OUT"
+
+[[ -z "${SERVER_DEV}" ]] && SERVER_DEV="${DEV_ID}"
+[[ -z "${CLIENT_DEV}" ]] && CLIENT_DEV="${DEV_ID}"
+echo "server device: ${SERVER_DEV}  client device: ${CLIENT_DEV}  client host: ${CLIENT_HOST}"
+if [[ "${SERVER_DEV}" == "${CLIENT_DEV}" && "${CLIENT_HOST}" == "127.0.0.1" ]]; then
+  echo "WARNING: server and client use the same device on the same host." >&2
+  echo "         hcomm does not support a same-card self-loopback channel;" >&2
+  echo "         pass --server-device/--client-device (two cards) or" >&2
+  echo "         --client-host (two machines)." >&2
+fi
 
 # Backstop so a stuck hcomm call can never block the whole run. The probe has
 # its own watchdog (PROBE_WATCHDOG_SEC, default 180); this outer limit must be
@@ -215,11 +240,11 @@ echo "eid scenario exit=$?"
 run_pair() {
   local name="$1" server_placement="$2" client_placement="$3" oob_port="$4" channel="$5"
   run_probe "${PROBE}" server "${oob_port}" "${channel}" --placement "${server_placement}" \
-      --device "${DEV_ID}" > "${OUT}/10_${name}_server.log" 2>&1 &
+      --device "${SERVER_DEV}" > "${OUT}/10_${name}_server.log" 2>&1 &
   local server_pid=$!
   sleep 1
-  run_probe "${PROBE}" client 127.0.0.1 "${oob_port}" "${channel}" \
-      --placement "${client_placement}" --device "${DEV_ID}" \
+  run_probe "${PROBE}" client "${CLIENT_HOST}" "${oob_port}" "${channel}" \
+      --placement "${client_placement}" --device "${CLIENT_DEV}" \
       > "${OUT}/11_${name}_client.log" 2>&1
   local client_rc=$?
   wait "${server_pid}"
