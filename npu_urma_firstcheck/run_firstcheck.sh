@@ -105,7 +105,16 @@ run_probe() {
   echo "== HCCL_COMM_PORT_RANGE =="; echo "${HCCL_COMM_PORT_RANGE:-<unset>}"
   echo "== npu-smi =="; (command -v npu-smi >/dev/null && npu-smi info) || echo "<npu-smi missing>"
   echo "== hccn.conf =="; (head -n 40 /etc/hccn.conf 2>/dev/null) || echo "<no /etc/hccn.conf>"
-  echo "== urma_admin show =="; (/usr/local/sbin/urma_admin show 2>&1 || urma_admin show 2>&1) || echo "<urma_admin missing>"
+  echo "== urma_admin show =="
+  if [[ -x /usr/local/sbin/urma_admin ]]; then
+    /usr/local/sbin/urma_admin show 2>&1
+  elif [[ -x /usr/local/bin/urma_admin ]]; then
+    /usr/local/bin/urma_admin show 2>&1
+  elif command -v urma_admin >/dev/null 2>&1; then
+    urma_admin show 2>&1
+  else
+    echo "<urma_admin missing>"
+  fi
   echo "== hccn_tool link =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -link -g) || echo "<hccn_tool missing>"
   echo "== hccn_tool ip =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -ip -g) || echo "<hccn_tool missing>"
   echo "== listening sockets =="; (ss -ltnp 2>/dev/null | head -n 40) || echo "<ss missing>"

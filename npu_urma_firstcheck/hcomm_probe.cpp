@@ -356,8 +356,18 @@ struct HostEid {
 
 std::vector<HostEid> enumerateHostEids() {
     std::vector<HostEid> result;
-    std::string output = runCommand("/usr/local/sbin/urma_admin show");
-    if (output.empty()) output = runCommand("urma_admin show 2>/dev/null");
+    // urma_admin ships in either /usr/local/sbin or /usr/local/bin
+    // depending on the installation; fall back to PATH last.
+    std::string output;
+    for (const char* candidate :
+         {"/usr/local/sbin/urma_admin", "/usr/local/bin/urma_admin",
+          "/usr/sbin/urma_admin", "/usr/bin/urma_admin"}) {
+        output = runCommand(std::string(candidate) + " show 2>/dev/null");
+        if (!output.empty()) break;
+    }
+    if (output.empty()) {
+        output = runCommand("urma_admin show 2>/dev/null");
+    }
     if (output.empty()) {
         say("urma_admin show produced no output");
         return result;
