@@ -486,10 +486,29 @@ std::vector<std::string> splitWords(const std::string& line) {
 // ---------------------------------------------------------------------------
 
 void scenarioEnv() {
+    const aclError init_rc = aclInit(nullptr);
+    item(3, "aclInit rc=" + std::to_string(static_cast<int>(init_rc)));
+
     uint32_t count = 0;
     const aclError rc = aclrtGetDeviceCount(&count);
     item(3, "aclrtGetDeviceCount rc=" + std::to_string(rc) +
                 " count=" + std::to_string(count));
+    // Per-device probe: distinguishes an out-of-range id from a card that is
+    // occupied or in a bad state, and shows the user/phy/logic mapping.
+    for (uint32_t i = 0; i < count; ++i) {
+        const aclError set_rc = aclrtSetDevice(static_cast<int32_t>(i));
+        std::string line = "aclrtSetDevice(" + std::to_string(i) +
+                           ") rc=" + std::to_string(static_cast<int>(set_rc));
+        if (set_rc == ACL_SUCCESS) {
+            int32_t phy = -1;
+            int32_t logic = -1;
+            aclrtGetPhyDevIdByUserDevId(static_cast<int32_t>(i), &phy);
+            aclrtGetLogicDevIdByUserDevId(static_cast<int32_t>(i), &logic);
+            line += " phy=" + std::to_string(phy) +
+                    " logic=" + std::to_string(logic);
+        }
+        item(3, line);
+    }
     item(3, "HCOMM_CHANNEL_VERSION=" + std::to_string(HCOMM_CHANNEL_VERSION) +
                 " sizeof(HcommChannelDesc)=" +
                 std::to_string(sizeof(HcommChannelDesc)) +
@@ -665,9 +684,22 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
         say("aclInit failed");
         return 2;
     }
-    if (aclrtSetDevice(user_dev_id) != ACL_SUCCESS) {
-        say("aclrtSetDevice failed");
-        return 2;
+    say("user device id = " + std::to_string(user_dev_id) +
+        ", placement = " + (host_placement ? "host" : "device"));
+    if (!host_placement) {
+        // A host endpoint needs no device, so only a device endpoint binds one.
+        uint32_t visible = 0;
+        (void)aclrtGetDeviceCount(&visible);
+        const aclError set_rc = aclrtSetDevice(user_dev_id);
+        if (set_rc != ACL_SUCCESS) {
+            item(6, "aclrtSetDevice(" + std::to_string(user_dev_id) +
+                        ") rc=" + std::to_string(static_cast<int>(set_rc)) +
+                        " visible_devices=" + std::to_string(visible) +
+                        " -- --device is the visible device index; check "
+                        "ASCEND_RT_VISIBLE_DEVICES and whether the card is "
+                        "occupied (npu-smi info -t usages)");
+            return 2;
+        }
     }
 
     EndpointChoice local;
@@ -1040,8 +1072,10 @@ int main(int argc, char** argv) {
             say("aclInit failed");
             return 2;
         }
-        if (aclrtSetDevice(user_dev_id) != ACL_SUCCESS) {
-            say("aclrtSetDevice failed");
+        const aclError set_rc = aclrtSetDevice(user_dev_id);
+        if (set_rc != ACL_SUCCESS) {
+            say("aclrtSetDevice(" + std::to_string(user_dev_id) +
+                ") rc=" + std::to_string(static_cast<int>(set_rc)));
             return 2;
         }
         scenarioEid(user_dev_id);
