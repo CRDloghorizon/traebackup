@@ -80,6 +80,11 @@
 ## 6. 构建与测试（Linux）
 
 ```bash
+# 先 source CANN 的 set_env.sh；USE_NPU_URMA 会自动从 ASCEND_HOME_PATH /
+# ASCEND_TOOLKIT_HOME / ASCEND_OPP_PATH 等环境变量定位 hcomm 头与库
+source /path/to/cann/set_env.sh
+cmake -DUSE_NPU_URMA=ON ...
+# 需要显式指定时仍可覆盖
 cmake -DUSE_NPU_URMA=ON -DHCOMM_INCLUDE_DIR=/path/to/hcomm/include \
       -DHCOMM_LIBRARY=/path/to/libhcomm.so ...
 # 无硬件自测

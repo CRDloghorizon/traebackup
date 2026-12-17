@@ -31,9 +31,12 @@
 # their own subdirectory (for example
 # /usr/local/Ascend/cann-9.3.0/aarch64-linux/include/hcomm) while
 # hcomm_primitives.h pulls acl/acl_rt.h and securec.h from the toolkit include
-# root, so both directories are needed. Without --hcomm-inc the script searches
-# the usual CANN locations and adds the include root that contains
-# acl/acl_rt.h automatically.
+# root, so both directories are needed. Without --hcomm-inc the script reads
+# the CANN environment exported by set_env.sh (ASCEND_HOME_PATH,
+# ASCEND_TOOLKIT_HOME, ASCEND_OPP_PATH, ...) first, so an installation under a
+# custom prefix is used instead of a stale system CANN, then searches the
+# usual locations, and adds the include root that contains acl/acl_rt.h
+# automatically.
 #
 # --probe reuses an already built hcomm_probe binary and skips the build.
 #
@@ -103,18 +106,14 @@ run_probe() {
   echo "== date =="; date
   echo "== ASCEND_RT_VISIBLE_DEVICES =="; echo "${ASCEND_RT_VISIBLE_DEVICES:-<unset>}"
   echo "== HCCL_COMM_PORT_RANGE =="; echo "${HCCL_COMM_PORT_RANGE:-<unset>}"
+  echo "== CANN env =="; echo "ASCEND_HOME_PATH=${ASCEND_HOME_PATH:-<unset>}"
+  echo "ASCEND_TOOLKIT_HOME=${ASCEND_TOOLKIT_HOME:-<unset>}"
+  echo "ASCEND_OPP_PATH=${ASCEND_OPP_PATH:-<unset>}"
+  echo "ASCEND_AICPU_PATH=${ASCEND_AICPU_PATH:-<unset>}"
+  echo "HCOMM_ROOT=${HCOMM_ROOT:-<unset>}"
   echo "== npu-smi =="; (command -v npu-smi >/dev/null && npu-smi info) || echo "<npu-smi missing>"
   echo "== hccn.conf =="; (head -n 40 /etc/hccn.conf 2>/dev/null) || echo "<no /etc/hccn.conf>"
-  echo "== urma_admin show =="
-  if [[ -x /usr/local/sbin/urma_admin ]]; then
-    /usr/local/sbin/urma_admin show 2>&1
-  elif [[ -x /usr/local/bin/urma_admin ]]; then
-    /usr/local/bin/urma_admin show 2>&1
-  elif command -v urma_admin >/dev/null 2>&1; then
-    urma_admin show 2>&1
-  else
-    echo "<urma_admin missing>"
-  fi
+  echo "== urma_admin show =="; (/usr/local/sbin/urma_admin show 2>&1 || urma_admin show 2>&1) || echo "<urma_admin missing>"
   echo "== hccn_tool link =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -link -g) || echo "<hccn_tool missing>"
   echo "== hccn_tool ip =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -ip -g) || echo "<hccn_tool missing>"
   echo "== listening sockets =="; (ss -ltnp 2>/dev/null | head -n 40) || echo "<ss missing>"
@@ -134,36 +133,123 @@ add_include() {
   HCOMM_INCS+=("${dir}")
 }
 
-if [[ ${#HCOMM_INCS[@]} -eq 0 ]]; then
-  for candidate in \
-      /usr/local/Ascend/cann-*/aarch64-linux/include/hcomm \
-      /usr/local/Ascend/cann-*/aarch64-linux/include \
-      /usr/local/Ascend/ascend-toolkit/latest/include/hcomm \
-      /usr/local/Ascend/ascend-toolkit/latest/include \
-      /usr/local/Ascend/hcomm/include \
-      /usr/include/hcomm \
-      "${SCRIPT_DIR}/../../hcomm/include"; do
-    if [[ -f "${candidate}/hcomm_res.h" ]]; then add_include "${candidate}"; fi
+# Roots exported by the CANN set_env.sh. The user may install CANN under a
+# custom prefix (not /usr/local/Ascend), so these are searched first and the
+# default locations are only a fallback.
+HCOMM_ROOTS=()
+[[ -n "${HCOMM_ROOT:-}" ]] && HCOMM_ROOTS+=("${HCOMM_ROOT}")
+for hcomm_env_var in ASCEND_HOME_PATH ASCEND_TOOLKIT_HOME \
+                     ASCEND_CANN_PACKAGE_PATH ASCEND_AICPU_PATH; do
+  hcomm_env_val="$(printenv "${hcomm_env_var}" 2>/dev/null)"
+  [[ -n "${hcomm_env_val}" ]] && HCOMM_ROOTS+=("${hcomm_env_val}")
+done
+if [[ -n "${ASCEND_OPP_PATH:-}" ]]; then
+  HCOMM_ROOTS+=("$(dirname "${ASCEND_OPP_PATH}")")
+fi
+HCOMM_ROOTS+=(/usr/local/Ascend/cann
+              /usr/local/Ascend/latest
+              /usr/local/Ascend/ascend-toolkit/latest
+              /usr/local/Ascend/hcomm
+              /usr/local/hcomm)
+for root in /usr/local/Ascend/cann-* /usr/local/Ascend/ascend-toolkit/*; do
+  [[ -d "${root}" ]] && HCOMM_ROOTS+=("${root}")
+done
+
+hcomm_include_candidates() {
+  local root="$1"
+  local suffix
+  for suffix in include/hcomm aarch64-linux/include/hcomm \
+                x86_64-linux/include/hcomm cann/include/hcomm \
+                cann/aarch64-linux/include/hcomm \
+                cann/x86_64-linux/include/hcomm include \
+                aarch64-linux/include x86_64-linux/include hcomm/include; do
+    printf '%s\n' "${root}/${suffix}"
   done
+}
+
+# The probe uses HcommChannelGetRemoteMems; require a header that declares it
+# when possible so a stale system CANN cannot shadow the installed hcomm.
+has_probe_api() {
+  local dir="$1"
+  [[ -f "${dir}/hcomm_res.h" ]] || return 1
+  grep -q "HcommChannelGetRemoteMems" "${dir}/hcomm_channel.h" 2>/dev/null
+}
+
+if [[ ${#HCOMM_INCS[@]} -eq 0 ]]; then
+  fallback_hcomm_include=""
+  for root in "${HCOMM_ROOTS[@]:-}"; do
+    [[ -n "${root}" ]] || continue
+    while IFS= read -r candidate; do
+      [[ -f "${candidate}/hcomm_res.h" ]] || continue
+      if has_probe_api "${candidate}"; then
+        add_include "${candidate}"
+        break
+      fi
+      if [[ -z "${fallback_hcomm_include}" ]]; then
+        fallback_hcomm_include="${candidate}"
+      fi
+    done < <(hcomm_include_candidates "${root}")
+    [[ ${#HCOMM_INCS[@]} -gt 0 ]] && break
+  done
+  if [[ ${#HCOMM_INCS[@]} -eq 0 && -n "${fallback_hcomm_include}" ]]; then
+    add_include "${fallback_hcomm_include}"
+  fi
 fi
 
 if [[ ${#HCOMM_INCS[@]} -eq 0 ]]; then
-  found="$(find /usr/local/Ascend /usr/local/hcomm /opt /usr/include \
-              -name hcomm_res.h 2>/dev/null | head -n 1)"
-  if [[ -n "${found}" ]]; then add_include "$(dirname "${found}")"; fi
+  FIND_ROOTS=()
+  for root in /usr/local/Ascend /usr/local/hcomm /opt /usr/include \
+              "${HCOMM_ROOTS[@]:-}"; do
+    [[ -n "${root}" && -d "${root}" ]] && FIND_ROOTS+=("${root}")
+  done
+  if [[ ${#FIND_ROOTS[@]} -gt 0 ]]; then
+    found="$(find "${FIND_ROOTS[@]}" -name hcomm_res.h 2>/dev/null |
+             head -n 1)"
+    if [[ -n "${found}" ]]; then add_include "$(dirname "${found}")"; fi
+  fi
 fi
 
 # hcomm_primitives.h includes acl/acl_rt.h and securec.h, which live in the
 # toolkit include root rather than next to the hcomm headers.
 for dir in "${HCOMM_INCS[@]:-}"; do
+  [[ -n "${dir}" ]] || continue
   parent="$(dirname "${dir}")"
   if [[ -f "${parent}/acl/acl_rt.h" ]]; then add_include "${parent}"; fi
 done
+for root in "${HCOMM_ROOTS[@]:-}"; do
+  [[ -n "${root}" ]] || continue
+  for suffix in include aarch64-linux/include x86_64-linux/include \
+                cann/include cann/aarch64-linux/include \
+                cann/x86_64-linux/include; do
+    candidate="${root}/${suffix}"
+    if [[ -f "${candidate}/acl/acl_rt.h" ]]; then add_include "${candidate}"; fi
+  done
+done
 for candidate in /usr/local/Ascend/cann-*/aarch64-linux/include \
-                 /usr/local/Ascend/ascend-toolkit/latest/include; do
+                 /usr/local/Ascend/ascend-toolkit/latest/include \
+                 /usr/local/Ascend/ascend-toolkit/latest/aarch64-linux/include; do
   if [[ -f "${candidate}/acl/acl_rt.h" ]]; then add_include "${candidate}"; fi
 done
 
+if [[ -z "${HCOMM_LIB}" ]]; then
+  HCOMM_LIB_CANDIDATES=()
+  for root in "${HCOMM_ROOTS[@]:-}"; do
+    [[ -n "${root}" ]] || continue
+    for suffix in lib64 aarch64-linux/lib64 x86_64-linux/lib64 \
+                  cann/lib64 cann/aarch64-linux/lib64 cann/x86_64-linux/lib64 \
+                  hcomm/lib64; do
+      HCOMM_LIB_CANDIDATES+=("${root}/${suffix}")
+    done
+  done
+  for candidate in "${HCOMM_LIB_CANDIDATES[@]:-}" \
+                   /usr/lib64 /usr/local/lib64; do
+    [[ -n "${candidate}" ]] || continue
+    if ls "${candidate}"/libhcomm.so* >/dev/null 2>&1; then
+      HCOMM_LIB="${candidate}"
+      break
+    fi
+  done
+fi
 if [[ -z "${HCOMM_LIB}" ]]; then
   for candidate in /usr/local/Ascend/cann-*/aarch64-linux/lib64 \
                    /usr/local/Ascend/ascend-toolkit/latest/lib64 \
@@ -177,8 +263,16 @@ fi
 
 # securec.h inlines memset_s, so the probe needs libc_sec at link time.
 SEC_LIB_DIR=""
-for candidate in "${HCOMM_LIB:-}" /usr/local/Ascend/cann-*/aarch64-linux/lib64 \
-                 /usr/local/Ascend/ascend-toolkit/latest/lib64 \
+SEC_LIB_CANDIDATES=()
+[[ -n "${HCOMM_LIB:-}" ]] && SEC_LIB_CANDIDATES+=("${HCOMM_LIB}")
+for root in "${HCOMM_ROOTS[@]:-}"; do
+  [[ -n "${root}" ]] || continue
+  for suffix in lib64 aarch64-linux/lib64 x86_64-linux/lib64 \
+                cann/lib64 cann/aarch64-linux/lib64 cann/x86_64-linux/lib64; do
+    SEC_LIB_CANDIDATES+=("${root}/${suffix}")
+  done
+done
+for candidate in "${SEC_LIB_CANDIDATES[@]:-}" \
                  /usr/local/Ascend/driver/lib64 /usr/lib64 /usr/local/lib64; do
   [[ -n "${candidate}" ]] || continue
   if ls "${candidate}"/libc_sec.so* >/dev/null 2>&1; then
@@ -186,6 +280,16 @@ for candidate in "${HCOMM_LIB:-}" /usr/local/Ascend/cann-*/aarch64-linux/lib64 \
     break
   fi
 done
+if [[ -z "${SEC_LIB_DIR}" ]]; then
+  for candidate in /usr/local/Ascend/cann-*/aarch64-linux/lib64 \
+                   /usr/local/Ascend/ascend-toolkit/latest/lib64; do
+    [[ -n "${candidate}" ]] || continue
+    if ls "${candidate}"/libc_sec.so* >/dev/null 2>&1; then
+      SEC_LIB_DIR="${candidate}"
+      break
+    fi
+  done
+fi
 
 if [[ ${#HCOMM_INCS[@]} -eq 0 ]]; then
   echo "hcomm include: <not found>"
