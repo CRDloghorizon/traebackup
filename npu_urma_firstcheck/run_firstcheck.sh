@@ -6,7 +6,7 @@
 # for every item of the "真机首验清单".
 #
 # Item mapping:
-#   [ITEM1] NBI one-sided read/write on a UB CTP host channel
+#   [ITEM1] host/device one-sided read/write with directed payload checks
 #   [ITEM2] memory registered after the channel is READY (visibility)
 #   [ITEM3] HcommChannelGetStatus timing/status codes, listen port range
 #   [ITEM4] HcommEndpointGetListenPort, exchangeAllMems exposure
@@ -449,11 +449,30 @@ verdict() {
   fi
 }
 
+verdict_or_skip() {
+  local item="$1" pattern="$2" skip_pattern="$3" file="$4" expect="$5"
+  if grep -qE "${pattern}" "${file}" 2>/dev/null; then
+    echo "[ITEM${item}] PASS  (${expect})"
+  elif grep -qE "${skip_pattern}" "${file}" 2>/dev/null; then
+    echo "[ITEM${item}] SKIP  (${expect}) — device buffer unavailable"
+  else
+    echo "[ITEM${item}] CHECK (${expect}) — see ${file}"
+  fi
+}
+
 echo
 echo "===== first-check verdict ====="
 verdict 1 'HcommWriteNbiOnThread rc=0' "${OUT}/10_npu_npu_server.log" "NBI write accepted on UB CTP"
 verdict 1 'read drain rc=0' "${OUT}/11_npu_npu_client.log" "NBI read drained on UB CTP"
-verdict 1 'mismatches=0' "${OUT}/10_npu_npu_server.log" "peer write landed correctly"
+verdict 1 'peer write verification mismatches=0' "${OUT}/10_npu_npu_server.log" "peer write landed correctly"
+verdict 1 'D2D_WRITE_S2C .*result=PASS' "${OUT}/10_npu_npu_server.log" "D2D server-to-client WRITE payload verified"
+verdict 1 'D2D_WRITE_C2S .*result=PASS' "${OUT}/10_npu_npu_server.log" "D2D client-to-server WRITE payload verified"
+verdict 1 'D2D_READ_S2C .*result=PASS' "${OUT}/10_npu_npu_server.log" "D2D server-to-client READ payload verified"
+verdict 1 'D2D_READ_C2S .*result=PASS' "${OUT}/10_npu_npu_server.log" "D2D client-to-server READ payload verified"
+verdict_or_skip 1 'H2D_WRITE .*result=PASS' 'HOST<->DEVICE data cases SKIP:' "${OUT}/10_npu_cpu_server.log" "HOST to DEVICE WRITE payload verified"
+verdict_or_skip 1 'D2H_WRITE .*result=PASS' 'HOST<->DEVICE data cases SKIP:' "${OUT}/10_npu_cpu_server.log" "DEVICE to HOST WRITE payload verified"
+verdict_or_skip 1 'H2D_READ .*result=PASS' 'HOST<->DEVICE data cases SKIP:' "${OUT}/10_npu_cpu_server.log" "HOST to DEVICE READ payload verified"
+verdict_or_skip 1 'D2H_READ .*result=PASS' 'HOST<->DEVICE data cases SKIP:' "${OUT}/10_npu_cpu_server.log" "DEVICE to HOST READ payload verified"
 verdict 2 '=> memory registered after READY' "${OUT}/11_npu_npu_client.log" "late registration visibility decided"
 verdict 3 'final_status=0' "${OUT}/10_npu_npu_server.log" "handshake reached READY"
 verdict 4 'HcommEndpointGetListenPort rc=0' "${OUT}/10_npu_npu_server.log" "listen port reported"
