@@ -350,15 +350,75 @@ echo "eid scenario exit=$?"
 # --------------------------------------------------------------------------
 # 4. peer scenarios
 # --------------------------------------------------------------------------
+
+# A device EID is usable for D2D only on the wire named by dst_eid. Select the
+# reciprocal device entries from the two hixlep configs instead of mistaking
+# the first DCMI EID (which may belong to an H2D edge) for a D2D mesh port.
+select_direct_eids() {
+  local server_config="/etc/hixlep/ub_endpoint_npu_$1.json"
+  local client_config="/etc/hixlep/ub_endpoint_npu_$2.json"
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "ERROR: python3 is required to select the direct NPU EIDs" >&2
+    return 1
+  fi
+  python3 - "${server_config}" "${client_config}" <<'PY'
+import json
+import sys
+
+
+def device_edges(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            document = json.load(stream)
+    except (OSError, ValueError) as error:
+        print(f"ERROR: cannot read direct EID config {path}: {error}",
+              file=sys.stderr)
+        sys.exit(1)
+    entries = document.get("endpoint_list")
+    if not isinstance(entries, list):
+        print(f"ERROR: {path} has no endpoint_list", file=sys.stderr)
+        sys.exit(1)
+    return [entry for entry in entries
+            if entry.get("protocol") == "ub_ctp"
+            and entry.get("placement") == "device"
+            and isinstance(entry.get("comm_id"), str)
+            and isinstance(entry.get("dst_eid"), str)]
+
+
+server_path, client_path = sys.argv[1:3]
+server_edges = device_edges(server_path)
+client_edges = device_edges(client_path)
+for server in server_edges:
+    for client in client_edges:
+        if (server["dst_eid"].lower() == client["comm_id"].lower()
+                and client["dst_eid"].lower() == server["comm_id"].lower()):
+            print(server["comm_id"], client["comm_id"])
+            sys.exit(0)
+print(f"ERROR: no reciprocal device edge between {server_path} and "
+      f"{client_path}; refusing to fall back to an arbitrary EID",
+      file=sys.stderr)
+sys.exit(1)
+PY
+}
+
 run_pair() {
   local name="$1" server_placement="$2" client_placement="$3" oob_port="$4" channel="$5"
-  run_probe "${PROBE}" server "${oob_port}" "${channel}" --placement "${server_placement}" \
-      --device "${SERVER_DEV}" > "${OUT}/10_${name}_server.log" 2>&1 &
+  local server_eid="${6:-}" client_eid="${7:-}" allow_first_eid="${8:-0}"
+  local server_args=(server "${oob_port}" "${channel}"
+                     --placement "${server_placement}" --device "${SERVER_DEV}")
+  local client_args=(client "${CLIENT_HOST}" "${oob_port}" "${channel}"
+                     --placement "${client_placement}" --device "${CLIENT_DEV}")
+  if [[ -n "${server_eid}" ]]; then server_args+=(--eid "${server_eid}"); fi
+  if [[ -n "${client_eid}" ]]; then client_args+=(--eid "${client_eid}"); fi
+  if [[ "${allow_first_eid}" -eq 1 ]]; then
+    server_args+=(--allow-first-eid)
+    client_args+=(--allow-first-eid)
+  fi
+
+  run_probe "${PROBE}" "${server_args[@]}" > "${OUT}/10_${name}_server.log" 2>&1 &
   local server_pid=$!
   sleep 1
-  run_probe "${PROBE}" client "${CLIENT_HOST}" "${oob_port}" "${channel}" \
-      --placement "${client_placement}" --device "${CLIENT_DEV}" \
-      > "${OUT}/11_${name}_client.log" 2>&1
+  run_probe "${PROBE}" "${client_args[@]}" > "${OUT}/11_${name}_client.log" 2>&1
   local client_rc=$?
   wait "${server_pid}"
   local server_rc=$?
@@ -366,10 +426,15 @@ run_pair() {
 }
 
 if [[ "${SKIP_PAIRS}" -eq 0 ]]; then
-  # NPU <-> NPU: both endpoints on the device.
-  run_pair npu_npu device device 19501 probe-npunpu
-  # NPU <-> CPU: the client endpoint sits on the host UB device.
-  run_pair npu_cpu device host 19502 probe-npucpu
+  # NPU <-> NPU: both endpoints must be the two ends of the same direct wire.
+  if ! direct_eids="$(select_direct_eids "${SERVER_DEV}" "${CLIENT_DEV}")"; then
+    exit 5
+  fi
+  read -r server_eid client_eid <<< "${direct_eids}"
+  echo "npu_npu direct edge: server ${SERVER_DEV} eid=${server_eid} <-> client ${CLIENT_DEV} eid=${client_eid}"
+  run_pair npu_npu device device 19501 probe-npunpu "${server_eid}" "${client_eid}"
+  # NPU <-> CPU: retain the old first-EID behavior as an explicit opt-in.
+  run_pair npu_cpu device host 19502 probe-npucpu "" "" 1
 fi
 
 # --------------------------------------------------------------------------

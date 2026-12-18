@@ -25,9 +25,10 @@
 //   hcomm_probe eid [--device <user_dev_id>]
 //   hcomm_probe server <oob_port> <channel_name> [--placement device|host]
 //                    [--eid <32hex>] [--device <user_dev_id>]
+//                    [--allow-first-eid]
 //   hcomm_probe client <oob_host> <oob_port> <channel_name>
 //                    [--placement device|host] [--eid <32hex>]
-//                    [--device <user_dev_id>]
+//                    [--device <user_dev_id>] [--allow-first-eid]
 
 #include <dlfcn.h>
 #include <arpa/inet.h>
@@ -271,6 +272,7 @@ std::string runCommand(const std::string& command) {
 
 struct DeviceEid {
     std::string hex;
+    unsigned int urma_dev_index{0};
     uint32_t eid_index{0};
     EidInfo info{};
     int32_t phy_id{-1};
@@ -322,20 +324,22 @@ std::vector<DeviceEid> enumerateDeviceEids(const DriverSymbols& symbols,
         say("dcmiv2_get_urma_device_cnt failed");
         return result;
     }
-    urma_count = std::min<unsigned int>(urma_count, 8);
 
     for (unsigned int index = 0; index < urma_count; ++index) {
         DcmiUrmaEidInfo eids[32]{};
         unsigned int eid_count = 32;
         if (symbols.dcmi_eid_list(dev_id, index, eids, &eid_count) != 0) {
+            // A missing UBG EID only invalidates this index. HIXL skips it and
+            // keeps building endpoints from the remaining URMA devices.
             say("dcmiv2_get_eid_list_by_urma_dev_index failed for index " +
-                std::to_string(index));
+                std::to_string(index) + "; skip and continue");
             continue;
         }
         eid_count = std::min<unsigned int>(eid_count, 32);
         for (unsigned int i = 0; i < eid_count; ++i) {
             DeviceEid entry;
             entry.hex = eidToHex(eids[i].eid.raw);
+            entry.urma_dev_index = index;
             entry.eid_index = eids[i].eid_index;
             entry.info = decodeEid(eids[i].eid.raw);
             entry.phy_id = phy_id;
@@ -533,7 +537,8 @@ void scenarioEid(int32_t user_dev_id) {
     const auto device_eids = enumerateDeviceEids(symbols, user_dev_id);
     item(6, "device EIDs discovered=" + std::to_string(device_eids.size()));
     for (const auto& entry : device_eids) {
-        item(5, "dev eid=" + entry.hex + " index=" +
+        item(5, "dev eid=" + entry.hex + " urma_dev_index=" +
+                    std::to_string(entry.urma_dev_index) + " eid_index=" +
                     std::to_string(entry.eid_index) + " pg=" +
                     (entry.info.port_group ? "1" : "0") + " die=" +
                     std::to_string(entry.info.die) + " port=" +
@@ -594,37 +599,26 @@ struct EndpointChoice {
 };
 
 bool buildEndpoint(int32_t user_dev_id, bool host_placement,
-                   const std::string& eid_override, EndpointChoice& out) {
+                   const std::string& eid_override, bool allow_first_eid,
+                   EndpointChoice& out) {
     if (EndpointDescInit(&out.desc, 1) != 0) return false;
     out.desc.protocol = COMM_PROTOCOL_UB_CTP;
 
     uint8_t eid[16]{};
-    if (!eid_override.empty()) {
-        if (!hexToEid(eid_override, eid)) {
-            say("invalid --eid override");
-            return false;
-        }
-        out.eid_hex = eid_override;
-        out.desc.commAddr.type = COMM_ADDR_TYPE_EID;
-        std::memcpy(out.desc.commAddr.eid, eid, sizeof(eid));
-        out.desc.loc.locType =
-            host_placement ? ENDPOINT_LOC_TYPE_HOST : ENDPOINT_LOC_TYPE_DEVICE;
-        if (!host_placement) {
-            int32_t logic_id = -1;
-            int32_t phy_id = -1;
-            aclrtGetLogicDevIdByUserDevId(user_dev_id, &logic_id);
-            if (aclrtGetPhyDevIdByLogicDevId(logic_id, &phy_id) !=
-                ACL_SUCCESS) {
-                phy_id = -1;
-            }
-            out.phy_id = phy_id;
-            out.desc.loc.device.devPhyId =
-                phy_id >= 0 ? static_cast<uint32_t>(phy_id) : 0;
-        }
-        return true;
+    const bool has_override = !eid_override.empty();
+    if (has_override && !hexToEid(eid_override, eid)) {
+        say("invalid --eid override");
+        return false;
     }
 
     if (host_placement) {
+        if (has_override) {
+            out.eid_hex = eidToHex(eid);
+            out.desc.commAddr.type = COMM_ADDR_TYPE_EID;
+            std::memcpy(out.desc.commAddr.eid, eid, sizeof(eid));
+            out.desc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+            return true;
+        }
         const auto host_eids = enumerateHostEids();
         for (const auto& entry : host_eids) {
             if (!entry.port_group || !entry.link_up) continue;
@@ -641,25 +635,52 @@ bool buildEndpoint(int32_t user_dev_id, bool host_placement,
 
     const DriverSymbols symbols = loadDrivers();
     const auto device_eids = enumerateDeviceEids(symbols, user_dev_id);
-    for (const auto& entry : device_eids) {
-        if (entry.info.port_group || entry.info.scale_out) continue;
-        if (!hexToEid(entry.hex, eid)) continue;
+    auto choose_device = [&out](const DeviceEid& entry) {
+        uint8_t selected[16]{};
+        if (!hexToEid(entry.hex, selected)) return false;
         out.eid_hex = entry.hex;
         out.phy_id = entry.phy_id;
         out.desc.commAddr.type = COMM_ADDR_TYPE_EID;
-        std::memcpy(out.desc.commAddr.eid, eid, sizeof(eid));
+        std::memcpy(out.desc.commAddr.eid, selected, sizeof(selected));
         out.desc.loc.locType = ENDPOINT_LOC_TYPE_DEVICE;
         out.desc.loc.device.devPhyId =
             entry.phy_id >= 0 ? static_cast<uint32_t>(entry.phy_id) : 0;
         return true;
+    };
+
+    if (has_override) {
+        for (const auto& entry : device_eids) {
+            uint8_t candidate[16]{};
+            if (!hexToEid(entry.hex, candidate)) continue;
+            if (std::memcmp(candidate, eid, sizeof(eid)) != 0) continue;
+            say("selected peer-matched EID " + entry.hex +
+                " from urma_dev_index " +
+                std::to_string(entry.urma_dev_index));
+            return choose_device(entry);
+        }
+        say("peer-matched --eid " + eidToHex(eid) +
+            " is absent from the enumerated device EID list");
+        return false;
     }
-    say("no usable device EID");
+
+    if (allow_first_eid) {
+        for (const auto& entry : device_eids) {
+            if (entry.info.port_group || entry.info.scale_out) continue;
+            say("using the first device EID because --allow-first-eid was set");
+            return choose_device(entry);
+        }
+        say("no usable device EID for --allow-first-eid");
+        return false;
+    }
+
+    say("device EID must be selected by peer matching; pass --eid");
     return false;
 }
 
 int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
             const std::string& channel_name, bool host_placement,
-            const std::string& eid_override, int32_t user_dev_id) {
+            const std::string& eid_override, bool allow_first_eid,
+            int32_t user_dev_id) {
     g_prefix = is_server ? "[server]" : "[client]";
     unsigned watchdog_seconds = 180;
     if (const char* env = std::getenv("PROBE_WATCHDOG_SEC")) {
@@ -703,7 +724,8 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     }
 
     EndpointChoice local;
-    if (!buildEndpoint(user_dev_id, host_placement, eid_override, local)) {
+    if (!buildEndpoint(user_dev_id, host_placement, eid_override,
+                       allow_first_eid, local)) {
         return 2;
     }
 
@@ -1085,6 +1107,7 @@ int main(int argc, char** argv) {
     const bool host_placement =
         argValue(argc, argv, "--placement", "device") == "host";
     const std::string eid_override = argValue(argc, argv, "--eid", "");
+    const bool allow_first_eid = argFlag(argc, argv, "--allow-first-eid");
 
     if (mode == "server") {
         if (argc < 4) {
@@ -1094,7 +1117,8 @@ int main(int argc, char** argv) {
             return 1;
         }
         return runPeer(true, "", static_cast<uint16_t>(std::atoi(argv[2])),
-                       argv[3], host_placement, eid_override, user_dev_id);
+                       argv[3], host_placement, eid_override, allow_first_eid,
+                       user_dev_id);
     }
 
     if (mode == "client") {
@@ -1106,7 +1130,8 @@ int main(int argc, char** argv) {
         }
         return runPeer(false, argv[2],
                        static_cast<uint16_t>(std::atoi(argv[3])), argv[4],
-                       host_placement, eid_override, user_dev_id);
+                       host_placement, eid_override, allow_first_eid,
+                       user_dev_id);
     }
 
     (void)argFlag(argc, argv, "--help");
