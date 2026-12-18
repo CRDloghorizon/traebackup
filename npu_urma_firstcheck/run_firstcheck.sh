@@ -86,9 +86,9 @@ if [[ "${SERVER_DEV}" == "${CLIENT_DEV}" && "${CLIENT_HOST}" == "127.0.0.1" ]]; 
 fi
 
 # Backstop so a stuck hcomm call can never block the whole run. The probe has
-# its own watchdog (PROBE_WATCHDOG_SEC, default 180); this outer limit must be
+# its own watchdog (PROBE_WATCHDOG_SEC, default 30); this outer limit must be
 # larger than that.
-PROBE_TIMEOUT_SEC="${PROBE_TIMEOUT_SEC:-240}"
+PROBE_TIMEOUT_SEC="${PROBE_TIMEOUT_SEC:-40}"
 
 run_probe() {
   if command -v timeout >/dev/null 2>&1; then

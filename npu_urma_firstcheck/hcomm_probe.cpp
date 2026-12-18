@@ -866,7 +866,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
             const std::string& eid_override, bool allow_first_eid,
             int32_t user_dev_id) {
     g_prefix = is_server ? "[server]" : "[client]";
-    unsigned watchdog_seconds = 180;
+    unsigned watchdog_seconds = 30;
     if (const char* env = std::getenv("PROBE_WATCHDOG_SEC")) {
         watchdog_seconds = static_cast<unsigned>(std::atoi(env));
     }
@@ -965,14 +965,14 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
         oob = ::accept(oob_listener, nullptr, nullptr);
         ::close(oob_listener);
     } else {
-        oob = connectOobWithRetry(oob_host, oob_port, 60);
+        oob = connectOobWithRetry(oob_host, oob_port, 30);
     }
     if (oob < 0) {
         say("OOB connection failed");
         return 5;
     }
     // A peer that stops talking must not block the rendezvous forever.
-    setSocketTimeout(oob, 60);
+    setSocketTimeout(oob, 30);
 
     const std::string hello =
         "HELLO eid=" + local.eid_hex + " loc=" +
@@ -1027,27 +1027,19 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     channel_desc.qos = 0xFFFFFFFFu;
     channel_desc.channelName = channel_name.c_str();
 
-    const CommEngine engine =
-        host_placement ? COMM_ENGINE_CPU : COMM_ENGINE_AICPU_TS;
+    // Keep the HOST baseline and device-memory cases on the same CPU channel
+    // and implicit thread instead of mixing engine-specific handle semantics.
     ChannelHandle channel = 0;
     entering("HcommChannelCreate");
-    rc = HcommChannelCreate(endpoint, engine, &channel_desc, 1, &channel);
+    rc = HcommChannelCreate(endpoint, COMM_ENGINE_CPU, &channel_desc, 1,
+                            &channel);
     item(3, "HcommChannelCreate rc=" + std::to_string(rc) +
-                " engine=" + (host_placement ? "CPU" : "AICPU_TS") +
-                " role=" + (is_server ? "server" : "client") + " port=" +
-                std::to_string(channel_desc.port) + " channel=" +
+                " engine=CPU role=" + (is_server ? "server" : "client") +
+                " port=" + std::to_string(channel_desc.port) + " channel=" +
                 std::to_string(channel));
     if (rc != 0) return 8;
 
-    ThreadHandle io_thread = 0;
-    if (!host_placement) {
-        const uint32_t notify_num = 0;
-        entering("HcommThreadAlloc");
-        rc = HcommThreadAlloc(engine, 1, &notify_num, &io_thread);
-        item(1, "HcommThreadAlloc(AICPU_TS) rc=" + std::to_string(rc) +
-                    " thread=" + std::to_string(io_thread));
-        if (rc != 0) return 8;
-    }
+    const ThreadHandle io_thread = 0;
 
     const uint64_t start_ns = nowNs();
     int polls = 0;
@@ -1306,10 +1298,6 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     entering("HcommChannelDestroy");
     rc = HcommChannelDestroy(&channel, 1);
     item(3, "HcommChannelDestroy rc=" + std::to_string(rc));
-    if (io_thread != 0) {
-        rc = HcommThreadFree(&io_thread, 1);
-        item(3, "HcommThreadFree rc=" + std::to_string(rc));
-    }
     if (host_handle != nullptr) (void)HcommMemUnreg(endpoint, host_handle);
     if (device_handle != nullptr) (void)HcommMemUnreg(endpoint, device_handle);
     rc = HcommEndpointDestroy(endpoint);
