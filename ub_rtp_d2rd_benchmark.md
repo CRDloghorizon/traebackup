@@ -113,9 +113,8 @@ ls -l build/benchmarks/comm_benchmark/hixl_comm_bench
 | `--use_async` | 是否异步传输 | 同步 `false`；异步 `true` |
 | `--async_batch_num` | 每步并发提交的异步请求数 | `1`（单请求 / 单 worker） |
 | `--output_dir` | CSV / JSONL 输出目录 | 按用例区分，如 `output/sync` |
-| `-H` | 传给 HIXL `Initialize()` 的选项 | 见下方单 worker 固定项 |
-| `--peer_count` | Target 等待的 initiator 数 | `1` |
-| `--peer_wait_s` | Target 等待连接超时（秒） | `30` |
+| `--peer_count` | Target 等待的 initiator 数 | `1`（默认，可省略） |
+| `--peer_wait_s` | Target 等待连接超时（秒） | `30`（默认，可省略） |
 
 约束：
 
@@ -125,14 +124,10 @@ ls -l build/benchmarks/comm_benchmark/hixl_comm_bench
 
 ### 单 worker 说明
 
-- `--async_batch_num=1`：每一步只提交 1 个 `TransferAsync` 请求（请求内包含 `transfer_size / block_size` 个描述符），然后轮询等待完成。
-- `multi_channel.num_workers` 默认就是 `1`（关闭多通道）。为确保单 worker，可在两侧显式传入：
-
-```bash
--H 'GlobalResourceConfig={"comm_resource_config.protocol_desc":["ub_rtp:device"],"comm_resource_config.multi_channel.num_workers":1}'
-```
-
-> 注意：一旦显式传入 `GlobalResourceConfig`，benchmark 不再自动注入默认的 `protocol_desc`，因此 JSON 中必须同时包含 `"comm_resource_config.protocol_desc":["ub_rtp:device"]`。
+- `--async_batch_num=1`：每一步只提交 1 个 `TransferAsync` 请求（请求内包含 `transfer_size / block_size` 个描述符），然后轮询等待完成。该参数默认值就是 `1`，无需显式指定。
+- `multi_channel.num_workers` 默认就是 `1`（关闭多通道）。
+- **无需额外传 `-H`**：`--transport=ub_rtp` 会自动注入 `GlobalResourceConfig={"comm_resource_config.protocol_desc":["ub_rtp:device"]}`，单 worker 已是默认行为。
+- 仅当需要手工覆盖 `LocalCommRes` 或显式调整多通道配置时才使用 `-H`；此时 benchmark 不再自动注入默认 `protocol_desc`，需自行在 JSON 中包含 `"comm_resource_config.protocol_desc":["ub_rtp:device"]`。
 
 ---
 
@@ -142,10 +137,10 @@ ls -l build/benchmarks/comm_benchmark/hixl_comm_bench
 
 | 用例 | 传输模式 | block_sizes | 关键参数 | 输出目录 |
 | --- | --- | --- | --- | --- |
-| S1 | 同步 | `16K:2M`（16K/32K/64K/128K/256K/512K/1M/2M） | `--use_async=false` | `output/sync_16K_2M` |
-| A1 | 异步 | `16K:2M`（同上） | `--use_async=true --async_batch_num=1` | `output/async_16K_2M` |
-| S2 | 同步 | `4K,64K,1M,4M` | `--use_async=false` | `output/sync_custom` |
-| A2 | 异步 | `4K,64K,1M,4M` | `--use_async=true --async_batch_num=1` | `output/async_custom` |
+| S1 | 同步 | `16K:2M`（16K/32K/64K/128K/256K/512K/1M/2M） | 默认（`use_async=false`） | `output/sync_16K_2M` |
+| A1 | 异步 | `16K:2M`（同上） | `--use_async=true` | `output/async_16K_2M` |
+| S2 | 同步 | `4K,64K,1M,4M` | 默认（`use_async=false`） | `output/sync_custom` |
+| A2 | 异步 | `4K,64K,1M,4M` | `--use_async=true` | `output/async_custom` |
 
 ### 端口与网络
 
@@ -176,9 +171,8 @@ cd hixl
 ./build/benchmarks/comm_benchmark/hixl_comm_bench \
   --role=target --device_id=0 \
   --local_engine=${TARGET_IP}:16000 \
-  --memory=device --peer_count=1 --peer_wait_s=30 \
-  --transport=ub_rtp \
-  -H 'GlobalResourceConfig={"comm_resource_config.protocol_desc":["ub_rtp:device"],"comm_resource_config.multi_channel.num_workers":1}'
+  --memory=device \
+  --transport=ub_rtp
 ```
 
 **Initiator 机：**
@@ -193,9 +187,7 @@ cd hixl
   --transport=ub_rtp \
   --transfer_size=128M --buffer_size=1G \
   --block_sizes=16K:2M --loops=5 \
-  --use_async=false \
-  --output_dir=output/sync_16K_2M \
-  -H 'GlobalResourceConfig={"comm_resource_config.protocol_desc":["ub_rtp:device"],"comm_resource_config.multi_channel.num_workers":1}'
+  --output_dir=output/sync_16K_2M
 ```
 
 ### 7.2 异步传输单 worker（用例 A1，block_sizes=16K:2M）
@@ -214,10 +206,11 @@ cd hixl
   --transport=ub_rtp \
   --transfer_size=128M --buffer_size=1G \
   --block_sizes=16K:2M --loops=5 \
-  --use_async=true --async_batch_num=1 \
-  --output_dir=output/async_16K_2M \
-  -H 'GlobalResourceConfig={"comm_resource_config.protocol_desc":["ub_rtp:device"],"comm_resource_config.multi_channel.num_workers":1}'
+  --use_async=true \
+  --output_dir=output/async_16K_2M
 ```
+
+> `--async_batch_num` 默认即为 `1`（单 worker），无需显式传入。
 
 ### 7.3 自定义 block size（用例 S2 / A2）
 
@@ -226,7 +219,7 @@ cd hixl
 - `--block_sizes=4K,64K,1M,4M`
 - `--output_dir=output/sync_custom`（同步）或 `output/async_custom`（异步）
 
-其余参数不变。同步用例保持 `--use_async=false`；异步用例保持 `--use_async=true --async_batch_num=1`。
+其余参数不变。同步用例不加 `--use_async`；异步用例保持 `--use_async=true`。
 
 ---
 
@@ -287,7 +280,7 @@ A5 平台 UB_RTP D2D 代表带宽约 43–45 GB/s（仅作量级参考，实际�
 
 1. `run_comm_benchmark.py` 启动器未暴露 `--use_async` / `--async_batch_num`，异步测试需直接运行 `hixl_comm_bench`。
 2. binary 默认值：`loops=1`；未指定 `--block_sizes` 时等于 `--transfer_size`。本文档已显式指定 `--loops=5` 和 `--block_sizes`。
-3. 每个用例需重新启动 Target 和 Initiator；两侧的 `transport`、`transfer_size`、`buffer_size`、`block_sizes`、`loops`、`-H` 等配置需保持一致。
+3. 每个用例需重新启动 Target 和 Initiator；两侧的 `transport`、`transfer_size`、`buffer_size`、`block_sizes`、`loops` 等配置需保持一致。
 4. 默认 HIXL 端口 `16000`；如被占用，两侧同步修改端口：Target 的 `--local_engine` 端口、Initiator 的 `--local_engine` 端口和 `--remote_engine` 端口，并保证 Initiator 的 `--remote_engine` 指向 Target 的 `--local_engine`（协调端口按 ±10000 自动派生）。
 5. 若 `ub_rtp:device` 自动生成 LocalCommRes 失败，可改为手工传入本机真实配置：
 
