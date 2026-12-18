@@ -3,7 +3,7 @@
 // It validates the assumptions the backend was written against, on a real
 // 950/960 NPU host, without building TENT:
 //
-//   [ITEM1] hcomm NBI host/device read/write with directed payload checks
+//   [ITEM1] Host NBI and AICPU_TS OnThread read/write with payload checks
 //   [ITEM2] memory registered AFTER the channel became ready is (or is not)
 //           visible to the peer
 //   [ITEM3] HcommChannelGetStatus poll count / elapsed time / status codes,
@@ -567,16 +567,34 @@ bool runDataCase(bool is_write, bool local_active, const char* name,
                     std::to_string(reinterpret_cast<uint64_t>(local_buffer)) +
                     " peer=" + std::to_string(peer_address) +
                     " len=" + std::to_string(length));
-        entering(is_write ? "HcommWriteNbiOnThread (data case)"
-                          : "HcommReadNbiOnThread (data case)");
+        const bool host_channel = thread == 0;
+        const char* data_api =
+            is_write
+                ? (host_channel ? "HcommWriteNbiOnThread (data case)"
+                                : "HcommWriteOnThread (data case)")
+                : (host_channel ? "HcommReadNbiOnThread (data case)"
+                                : "HcommReadOnThread (data case)");
+        entering(data_api);
         if (is_write) {
-            post_rc = HcommWriteNbiOnThread(
-                thread, channel, reinterpret_cast<void*>(peer_address),
-                reinterpret_cast<const void*>(local_buffer), length);
+            if (host_channel) {
+                post_rc = HcommWriteNbiOnThread(
+                    thread, channel, reinterpret_cast<void*>(peer_address),
+                    reinterpret_cast<const void*>(local_buffer), length);
+            } else {
+                post_rc = HcommWriteOnThread(
+                    thread, channel, reinterpret_cast<void*>(peer_address),
+                    reinterpret_cast<const void*>(local_buffer), length);
+            }
         } else {
-            post_rc = HcommReadNbiOnThread(
-                thread, channel, local_buffer,
-                reinterpret_cast<const void*>(peer_address), length);
+            if (host_channel) {
+                post_rc = HcommReadNbiOnThread(
+                    thread, channel, local_buffer,
+                    reinterpret_cast<const void*>(peer_address), length);
+            } else {
+                post_rc = HcommReadOnThread(
+                    thread, channel, local_buffer,
+                    reinterpret_cast<const void*>(peer_address), length);
+            }
         }
         drain_rc = HcommChannelDrainOnThread(thread, channel);
         fence_rc = HcommChannelFenceOnThread(thread, channel);
@@ -1073,30 +1091,6 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
                 std::to_string((nowNs() - start_ns) / 1000000));
     if (rc != 0 || status != HCOMM_CHANNEL_STATUS_READY) return 9;
 
-    // Host-side NBI primitives consume the underlying Channel pointer, while
-    // AICPU channel creation returns a user handle. Resolve it explicitly and
-    // fail before the first data operation if this hcomm build cannot do so.
-    ChannelHandle data_channel = channel;
-    if (!host_placement) {
-        using ChannelGetFn = int32_t (*)(ChannelHandle, void**);
-        void* channel_get_symbol = dlsym(RTLD_DEFAULT, "HcommChannelGet");
-        if (channel_get_symbol == nullptr) {
-            item(1, "HcommChannelGet is not exported; cannot resolve the "
-                    "AICPU data channel result=FAIL");
-            return 12;
-        }
-        auto channel_get =
-            reinterpret_cast<ChannelGetFn>(channel_get_symbol);
-        void* native_channel = nullptr;
-        const int32_t channel_get_rc =
-            channel_get(channel, &native_channel);
-        data_channel = reinterpret_cast<ChannelHandle>(native_channel);
-        item(1, "HcommChannelGet rc=" + std::to_string(channel_get_rc) +
-                    " user_channel=" + std::to_string(channel) +
-                    " data_channel=" + std::to_string(data_channel));
-        if (channel_get_rc != 0 || data_channel == 0) return 12;
-    }
-
     uint32_t remote_mem_count = 0;
     CommMem* remote_mems = nullptr;
     char** remote_tags = nullptr;
@@ -1154,20 +1148,29 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     const uint64_t peer_host =
         std::strtoull(peer_host_addr.c_str(), nullptr, 10);
     item(1, "first WRITE args thread=" + std::to_string(io_thread) +
-                " channel=" + std::to_string(data_channel) +
+                " channel=" + std::to_string(channel) +
                 " dst=" + std::to_string(peer_host) +
                 " src=" +
                 std::to_string(reinterpret_cast<uint64_t>(host_buffer)) +
                 " len=" + std::to_string(kLength));
-    entering("HcommWriteNbiOnThread");
-    rc = HcommWriteNbiOnThread(io_thread, data_channel,
-                               reinterpret_cast<void*>(peer_host),
-                               reinterpret_cast<const void*>(host_buffer),
-                               kLength);
-    item(1, "HcommWriteNbiOnThread rc=" + std::to_string(rc));
+    const char* baseline_write_api =
+        host_placement ? "HcommWriteNbiOnThread" : "HcommWriteOnThread";
+    entering(baseline_write_api);
+    if (host_placement) {
+        rc = HcommWriteNbiOnThread(io_thread, channel,
+                                   reinterpret_cast<void*>(peer_host),
+                                   reinterpret_cast<const void*>(host_buffer),
+                                   kLength);
+    } else {
+        rc = HcommWriteOnThread(io_thread, channel,
+                                reinterpret_cast<void*>(peer_host),
+                                reinterpret_cast<const void*>(host_buffer),
+                                kLength);
+    }
+    item(1, std::string(baseline_write_api) + " rc=" + std::to_string(rc));
     const uint64_t drain_start = nowNs();
     entering("HcommChannelDrainOnThread (write)");
-    const int32_t drain_rc = HcommChannelDrainOnThread(io_thread, data_channel);
+    const int32_t drain_rc = HcommChannelDrainOnThread(io_thread, channel);
     item(1, "HcommChannelDrainOnThread rc=" + std::to_string(drain_rc) +
                 " elapsed_ms=" +
                 std::to_string((nowNs() - drain_start) / 1000000));
@@ -1177,7 +1180,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     std::string line;
     if (recvLine(oob, line)) say("peer write report: " + line);
     entering("HcommChannelFenceOnThread");
-    rc = HcommChannelFenceOnThread(io_thread, data_channel);
+    rc = HcommChannelFenceOnThread(io_thread, channel);
     item(1, "HcommChannelFenceOnThread rc=" + std::to_string(rc));
     const size_t peer_seed = is_server ? 22 : 11;
     size_t mismatches = 0;
@@ -1188,14 +1191,23 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
 
     // [ITEM1] one-sided READ from the peer's host buffer.
     const uint64_t read_start = nowNs();
-    entering("HcommReadNbiOnThread");
-    rc = HcommReadNbiOnThread(io_thread, data_channel,
-                              reinterpret_cast<void*>(host_buffer),
-                              reinterpret_cast<const void*>(peer_host),
-                              kLength);
-    item(1, "HcommReadNbiOnThread rc=" + std::to_string(rc));
+    const char* baseline_read_api =
+        host_placement ? "HcommReadNbiOnThread" : "HcommReadOnThread";
+    entering(baseline_read_api);
+    if (host_placement) {
+        rc = HcommReadNbiOnThread(io_thread, channel,
+                                  reinterpret_cast<void*>(host_buffer),
+                                  reinterpret_cast<const void*>(peer_host),
+                                  kLength);
+    } else {
+        rc = HcommReadOnThread(io_thread, channel,
+                               reinterpret_cast<void*>(host_buffer),
+                               reinterpret_cast<const void*>(peer_host),
+                               kLength);
+    }
+    item(1, std::string(baseline_read_api) + " rc=" + std::to_string(rc));
     entering("HcommChannelDrainOnThread (read)");
-    const int32_t read_drain = HcommChannelDrainOnThread(io_thread, data_channel);
+    const int32_t read_drain = HcommChannelDrainOnThread(io_thread, channel);
     item(1, "read drain rc=" + std::to_string(read_drain) + " elapsed_ms=" +
                 std::to_string((nowNs() - read_start) / 1000000));
 #endif
@@ -1212,16 +1224,16 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     if (!host_placement && !remote_is_host) {
         if (device_ready && peer_device_ready) {
             if (!runDataCase(true, is_server, "D2D_WRITE_S2C", 31, oob,
-                             data_channel, io_thread, device_buffer, peer_device,
+                             channel, io_thread, device_buffer, peer_device,
                              true, kLength, data_staging) ||
                 !runDataCase(true, !is_server, "D2D_WRITE_C2S", 32, oob,
-                             data_channel, io_thread, device_buffer, peer_device,
+                             channel, io_thread, device_buffer, peer_device,
                              true, kLength, data_staging) ||
                 !runDataCase(false, !is_server, "D2D_READ_S2C", 33, oob,
-                             data_channel, io_thread, device_buffer, peer_device,
+                             channel, io_thread, device_buffer, peer_device,
                              true, kLength, data_staging) ||
                 !runDataCase(false, is_server, "D2D_READ_C2S", 34, oob,
-                             data_channel, io_thread, device_buffer, peer_device,
+                             channel, io_thread, device_buffer, peer_device,
                              true, kLength, data_staging)) {
                 return 11;
             }
@@ -1241,10 +1253,10 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
             const uint64_t mixed_peer =
                 host_placement ? peer_device : peer_host;
             if (!runDataCase(true, !host_placement, "D2H_WRITE", 42, oob,
-                             data_channel, io_thread, mixed_buffer, mixed_peer,
+                             channel, io_thread, mixed_buffer, mixed_peer,
                              mixed_local_device, kLength, data_staging) ||
                 !runDataCase(false, host_placement, "D2H_READ", 44, oob,
-                             data_channel, io_thread, mixed_buffer, mixed_peer,
+                             channel, io_thread, mixed_buffer, mixed_peer,
                              mixed_local_device, kLength, data_staging)) {
                 return 11;
             }
@@ -1294,7 +1306,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
             std::string report;
             if (recvLine(oob, report)) {
                 item(2, "client late-write report: " + report);
-                (void)HcommChannelFenceOnThread(io_thread, data_channel);
+                (void)HcommChannelFenceOnThread(io_thread, channel);
                 auto* late_bytes = static_cast<uint8_t*>(late_buffer);
                 size_t late_mismatches = 0;
                 for (size_t i = 0; i < kLength; ++i) {
@@ -1322,11 +1334,18 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
                 for (size_t i = 0; i < kLength; ++i) {
                     local_bytes[i] = patternByte(i, 99);
                 }
-                const int32_t late_rc = HcommWriteNbiOnThread(
-                    io_thread, data_channel, reinterpret_cast<void*>(late_addr),
-                    reinterpret_cast<const void*>(host_buffer), kLength);
+                int32_t late_rc = 0;
+                if (io_thread == 0) {
+                    late_rc = HcommWriteNbiOnThread(
+                        io_thread, channel, reinterpret_cast<void*>(late_addr),
+                        reinterpret_cast<const void*>(host_buffer), kLength);
+                } else {
+                    late_rc = HcommWriteOnThread(
+                        io_thread, channel, reinterpret_cast<void*>(late_addr),
+                        reinterpret_cast<const void*>(host_buffer), kLength);
+                }
                 const int32_t late_drain =
-                    HcommChannelDrainOnThread(io_thread, data_channel);
+                    HcommChannelDrainOnThread(io_thread, channel);
                 item(2, "late write rc=" + std::to_string(late_rc) +
                             " drain rc=" + std::to_string(late_drain) +
                             (late_rc == 0 && late_drain == 0
@@ -1343,7 +1362,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     }
 #endif
 
-    (void)HcommChannelFenceOnThread(io_thread, data_channel);
+    (void)HcommChannelFenceOnThread(io_thread, channel);
     entering("HcommChannelDestroy");
     rc = HcommChannelDestroy(&channel, 1);
     item(3, "HcommChannelDestroy rc=" + std::to_string(rc));
