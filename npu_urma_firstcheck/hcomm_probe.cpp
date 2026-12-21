@@ -44,11 +44,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "acl/acl_rt.h"
+#include "aicpu_params.h"
 #include "hcomm_channel.h"
 #include "hcomm_primitives.h"
 #include "hcomm_res.h"
@@ -99,6 +101,183 @@ void setSocketTimeout(int fd, int seconds) {
     tv.tv_usec = 0;
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
+
+class AicpuLauncher {
+   public:
+    ~AicpuLauncher() { shutdown(); }
+
+    int32_t initialize() {
+        const char* json_path = std::getenv("HCOMM_PROBE_AICPU_JSON");
+        if (json_path == nullptr || json_path[0] == '\0') return -1;
+        aclrtBinaryLoadOptions options{};
+        aclrtBinaryLoadOption option{};
+        option.type = ACL_RT_BINARY_LOAD_OPT_CPU_KERNEL_MODE;
+        option.value.cpuKernelMode = 0;
+        options.numOpt = 1;
+        options.options = &option;
+        int32_t rc = aclrtBinaryLoadFromFile(json_path, &options, &binary_);
+        if (rc != ACL_SUCCESS) return fail("aclrtBinaryLoadFromFile", rc);
+        if ((rc = aclrtBinaryGetFunction(binary_, "HcommProbeAicpuWrite",
+                                         &write_)) != ACL_SUCCESS ||
+            (rc = aclrtBinaryGetFunction(binary_, "HcommProbeAicpuRead",
+                                         &read_)) != ACL_SUCCESS ||
+            (rc = aclrtBinaryGetFunction(binary_, "HcommProbeAicpuDrain",
+                                         &drain_)) != ACL_SUCCESS ||
+            (rc = aclrtBinaryGetFunction(binary_, "HcommProbeAicpuFence",
+                                         &fence_)) != ACL_SUCCESS) {
+            return fail("aclrtBinaryGetFunction", rc);
+        }
+        if ((rc = aclrtCreateStream(&stream_)) != ACL_SUCCESS) {
+            return fail("aclrtCreateStream", rc);
+        }
+        if ((rc = aclrtSetStreamFailureMode(stream_, ACL_STOP_ON_FAILURE)) !=
+            ACL_SUCCESS) {
+            return fail("aclrtSetStreamFailureMode", rc);
+        }
+        if ((rc = aclrtMalloc(&status_, sizeof(int32_t),
+                              ACL_MEM_MALLOC_NORMAL_ONLY)) != ACL_SUCCESS) {
+            return fail("aclrtMalloc(status)", rc);
+        }
+        item(1, std::string("AICPU kernel launcher initialized json=") +
+                    json_path);
+        return 0;
+    }
+
+    int32_t write(ThreadHandle thread, ChannelHandle channel, void* dst,
+                  const void* src, uint64_t len) {
+        return execute(write_, thread, channel, dst, src, len);
+    }
+
+    int32_t read(ThreadHandle thread, ChannelHandle channel, void* dst,
+                 const void* src, uint64_t len) {
+        return execute(read_, thread, channel, dst, src, len);
+    }
+
+    int32_t drain(ThreadHandle thread, ChannelHandle channel) {
+        return execute(drain_, thread, channel, nullptr, nullptr, 0);
+    }
+
+    int32_t fence(ThreadHandle thread, ChannelHandle channel) {
+        return execute(fence_, thread, channel, nullptr, nullptr, 0);
+    }
+
+   private:
+    int32_t fail(const char* what, int32_t rc) {
+        item(1, std::string("AICPU launcher ") + what +
+                    " rc=" + std::to_string(rc) + " result=FAIL");
+        shutdown();
+        return rc == 0 ? -1 : rc;
+    }
+
+    int32_t execute(aclrtFuncHandle function, ThreadHandle thread,
+                    ChannelHandle channel, void* dst, const void* src,
+                    uint64_t len) {
+        if (function == nullptr || stream_ == nullptr || status_ == nullptr) {
+            return -1;
+        }
+        int32_t rc = aclrtMemset(status_, sizeof(int32_t), 0xFF,
+                                 sizeof(int32_t));
+        if (rc != ACL_SUCCESS) return fail("aclrtMemset(status)", rc);
+        HcommProbeAicpuParam param{
+            static_cast<uint64_t>(thread), static_cast<uint64_t>(channel),
+            reinterpret_cast<uint64_t>(dst),
+            reinterpret_cast<uint64_t>(src), len,
+            reinterpret_cast<uint64_t>(status_)};
+        aclrtArgsHandle args = nullptr;
+        if ((rc = aclrtKernelArgsInit(function, &args)) != ACL_SUCCESS) {
+            return fail("aclrtKernelArgsInit", rc);
+        }
+        aclrtParamHandle param_handle = nullptr;
+        if ((rc = aclrtKernelArgsAppend(args, &param, sizeof(param),
+                                        &param_handle)) != ACL_SUCCESS ||
+            (rc = aclrtKernelArgsFinalize(args)) != ACL_SUCCESS) {
+            return fail("aclrtKernelArgsAppend/Finalize", rc);
+        }
+        entering("aclrtLaunchKernelWithConfig (AICPU data case)");
+        if ((rc = aclrtLaunchKernelWithConfig(function, 1, stream_, nullptr,
+                                              args, nullptr)) != ACL_SUCCESS) {
+            return fail("aclrtLaunchKernelWithConfig", rc);
+        }
+        if ((rc = aclrtSynchronizeStream(stream_)) != ACL_SUCCESS) {
+            return fail("aclrtSynchronizeStream", rc);
+        }
+        int32_t native_rc = -1;
+        if ((rc = aclrtMemcpy(&native_rc, sizeof(native_rc), status_,
+                              sizeof(native_rc), ACL_MEMCPY_DEVICE_TO_HOST)) !=
+            ACL_SUCCESS) {
+            return fail("aclrtMemcpy(status)", rc);
+        }
+        if (native_rc == -1) {
+            return fail("AICPU kernel did not publish a result", native_rc);
+        }
+        return native_rc;
+    }
+
+    void shutdown() {
+        if (status_ != nullptr) {
+            (void)aclrtFree(status_);
+            status_ = nullptr;
+        }
+        if (stream_ != nullptr) {
+            (void)aclrtSynchronizeStream(stream_);
+            (void)aclrtDestroyStream(stream_);
+            stream_ = nullptr;
+        }
+        if (binary_ != nullptr) {
+            (void)aclrtBinaryUnLoad(binary_);
+            binary_ = nullptr;
+        }
+        write_ = nullptr;
+        read_ = nullptr;
+        drain_ = nullptr;
+        fence_ = nullptr;
+    }
+
+    aclrtBinHandle binary_{nullptr};
+    aclrtFuncHandle write_{nullptr};
+    aclrtFuncHandle read_{nullptr};
+    aclrtFuncHandle drain_{nullptr};
+    aclrtFuncHandle fence_{nullptr};
+    aclrtStream stream_{nullptr};
+    void* status_{nullptr};
+};
+
+std::unique_ptr<AicpuLauncher> g_aicpu_launcher;
+
+AicpuLauncher* aicpuLauncher() {
+    if (!g_aicpu_launcher) {
+        auto launcher = std::make_unique<AicpuLauncher>();
+        if (launcher->initialize() != 0) return nullptr;
+        g_aicpu_launcher = std::move(launcher);
+    }
+    return g_aicpu_launcher.get();
+}
+
+int32_t dataWrite(ThreadHandle thread, ChannelHandle channel, void* dst,
+                  const void* src, uint64_t len) {
+    if (thread == 0) return HcommWriteNbiOnThread(thread, channel, dst, src, len);
+    auto* launcher = aicpuLauncher();
+    return launcher == nullptr ? -1 : launcher->write(thread, channel, dst, src, len);
+}
+
+int32_t dataRead(ThreadHandle thread, ChannelHandle channel, void* dst,
+                 const void* src, uint64_t len) {
+    if (thread == 0) return HcommReadNbiOnThread(thread, channel, dst, src, len);
+    auto* launcher = aicpuLauncher();
+    return launcher == nullptr ? -1 : launcher->read(thread, channel, dst, src, len);
+}
+
+int32_t dataDrain(ThreadHandle thread, ChannelHandle channel) {
+    if (thread == 0) return HcommChannelDrainOnThread(thread, channel);
+    auto* launcher = aicpuLauncher();
+    return launcher == nullptr ? -1 : launcher->drain(thread, channel);
+}
+
+int32_t dataFence(ThreadHandle thread, ChannelHandle channel) {
+    if (thread == 0) return HcommChannelFenceOnThread(thread, channel);
+    auto* launcher = aicpuLauncher();
+    return launcher == nullptr ? -1 : launcher->fence(thread, channel);
 }
 
 uint64_t nowNs() {
@@ -571,33 +750,22 @@ bool runDataCase(bool is_write, bool local_active, const char* name,
         const char* data_api =
             is_write
                 ? (host_channel ? "HcommWriteNbiOnThread (data case)"
-                                : "HcommWriteOnThread (data case)")
+                                : "AICPU launch/HcommWriteOnThread (data case)")
                 : (host_channel ? "HcommReadNbiOnThread (data case)"
-                                : "HcommReadOnThread (data case)");
+                                : "AICPU launch/HcommReadOnThread (data case)");
         entering(data_api);
         if (is_write) {
-            if (host_channel) {
-                post_rc = HcommWriteNbiOnThread(
-                    thread, channel, reinterpret_cast<void*>(peer_address),
-                    reinterpret_cast<const void*>(local_buffer), length);
-            } else {
-                post_rc = HcommWriteOnThread(
-                    thread, channel, reinterpret_cast<void*>(peer_address),
-                    reinterpret_cast<const void*>(local_buffer), length);
-            }
+            post_rc = dataWrite(thread, channel,
+                                reinterpret_cast<void*>(peer_address),
+                                reinterpret_cast<const void*>(local_buffer),
+                                length);
         } else {
-            if (host_channel) {
-                post_rc = HcommReadNbiOnThread(
-                    thread, channel, local_buffer,
-                    reinterpret_cast<const void*>(peer_address), length);
-            } else {
-                post_rc = HcommReadOnThread(
-                    thread, channel, local_buffer,
-                    reinterpret_cast<const void*>(peer_address), length);
-            }
+            post_rc = dataRead(thread, channel, local_buffer,
+                               reinterpret_cast<const void*>(peer_address),
+                               length);
         }
-        drain_rc = HcommChannelDrainOnThread(thread, channel);
-        fence_rc = HcommChannelFenceOnThread(thread, channel);
+        drain_rc = dataDrain(thread, channel);
+        fence_rc = dataFence(thread, channel);
     }
 
     if (is_write) {
@@ -1154,23 +1322,15 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
                 std::to_string(reinterpret_cast<uint64_t>(host_buffer)) +
                 " len=" + std::to_string(kLength));
     const char* baseline_write_api =
-        host_placement ? "HcommWriteNbiOnThread" : "HcommWriteOnThread";
+        host_placement ? "HcommWriteNbiOnThread"
+                       : "AICPU launch/HcommWriteOnThread";
     entering(baseline_write_api);
-    if (host_placement) {
-        rc = HcommWriteNbiOnThread(io_thread, channel,
-                                   reinterpret_cast<void*>(peer_host),
-                                   reinterpret_cast<const void*>(host_buffer),
-                                   kLength);
-    } else {
-        rc = HcommWriteOnThread(io_thread, channel,
-                                reinterpret_cast<void*>(peer_host),
-                                reinterpret_cast<const void*>(host_buffer),
-                                kLength);
-    }
+    rc = dataWrite(io_thread, channel, reinterpret_cast<void*>(peer_host),
+                   reinterpret_cast<const void*>(host_buffer), kLength);
     item(1, std::string(baseline_write_api) + " rc=" + std::to_string(rc));
     const uint64_t drain_start = nowNs();
     entering("HcommChannelDrainOnThread (write)");
-    const int32_t drain_rc = HcommChannelDrainOnThread(io_thread, channel);
+    const int32_t drain_rc = dataDrain(io_thread, channel);
     item(1, "HcommChannelDrainOnThread rc=" + std::to_string(drain_rc) +
                 " elapsed_ms=" +
                 std::to_string((nowNs() - drain_start) / 1000000));
@@ -1180,7 +1340,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     std::string line;
     if (recvLine(oob, line)) say("peer write report: " + line);
     entering("HcommChannelFenceOnThread");
-    rc = HcommChannelFenceOnThread(io_thread, channel);
+    rc = dataFence(io_thread, channel);
     item(1, "HcommChannelFenceOnThread rc=" + std::to_string(rc));
     const size_t peer_seed = is_server ? 22 : 11;
     size_t mismatches = 0;
@@ -1192,22 +1352,14 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     // [ITEM1] one-sided READ from the peer's host buffer.
     const uint64_t read_start = nowNs();
     const char* baseline_read_api =
-        host_placement ? "HcommReadNbiOnThread" : "HcommReadOnThread";
+        host_placement ? "HcommReadNbiOnThread"
+                       : "AICPU launch/HcommReadOnThread";
     entering(baseline_read_api);
-    if (host_placement) {
-        rc = HcommReadNbiOnThread(io_thread, channel,
-                                  reinterpret_cast<void*>(host_buffer),
-                                  reinterpret_cast<const void*>(peer_host),
-                                  kLength);
-    } else {
-        rc = HcommReadOnThread(io_thread, channel,
-                               reinterpret_cast<void*>(host_buffer),
-                               reinterpret_cast<const void*>(peer_host),
-                               kLength);
-    }
+    rc = dataRead(io_thread, channel, host_buffer,
+                  reinterpret_cast<const void*>(peer_host), kLength);
     item(1, std::string(baseline_read_api) + " rc=" + std::to_string(rc));
     entering("HcommChannelDrainOnThread (read)");
-    const int32_t read_drain = HcommChannelDrainOnThread(io_thread, channel);
+    const int32_t read_drain = dataDrain(io_thread, channel);
     item(1, "read drain rc=" + std::to_string(read_drain) + " elapsed_ms=" +
                 std::to_string((nowNs() - read_start) / 1000000));
 #endif
@@ -1221,18 +1373,14 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
         std::strtoull(peer_device_addr.c_str(), nullptr, 10);
     std::vector<uint8_t> data_staging(kLength);
 
+    // The socket client initiates every data operation. The server only
+    // prepares and verifies buffers; it never posts an AICPU data kernel.
     if (!host_placement && !remote_is_host) {
         if (device_ready && peer_device_ready) {
-            if (!runDataCase(true, is_server, "D2D_WRITE_S2C", 31, oob,
-                             channel, io_thread, device_buffer, peer_device,
-                             true, kLength, data_staging) ||
-                !runDataCase(true, !is_server, "D2D_WRITE_C2S", 32, oob,
+            if (!runDataCase(true, !is_server, "D2D_WRITE_C2S", 31, oob,
                              channel, io_thread, device_buffer, peer_device,
                              true, kLength, data_staging) ||
                 !runDataCase(false, !is_server, "D2D_READ_S2C", 33, oob,
-                             channel, io_thread, device_buffer, peer_device,
-                             true, kLength, data_staging) ||
-                !runDataCase(false, is_server, "D2D_READ_C2S", 34, oob,
                              channel, io_thread, device_buffer, peer_device,
                              true, kLength, data_staging)) {
                 return 11;
@@ -1252,10 +1400,10 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
             const bool mixed_local_device = !host_placement;
             const uint64_t mixed_peer =
                 host_placement ? peer_device : peer_host;
-            if (!runDataCase(true, !host_placement, "D2H_WRITE", 42, oob,
+            if (!runDataCase(true, !is_server, "D2H_WRITE_C2S", 42, oob,
                              channel, io_thread, mixed_buffer, mixed_peer,
                              mixed_local_device, kLength, data_staging) ||
-                !runDataCase(false, host_placement, "D2H_READ", 44, oob,
+                !runDataCase(false, !is_server, "D2H_READ_S2C", 44, oob,
                              channel, io_thread, mixed_buffer, mixed_peer,
                              mixed_local_device, kLength, data_staging)) {
                 return 11;
@@ -1306,7 +1454,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
             std::string report;
             if (recvLine(oob, report)) {
                 item(2, "client late-write report: " + report);
-                (void)HcommChannelFenceOnThread(io_thread, channel);
+                (void)dataFence(io_thread, channel);
                 auto* late_bytes = static_cast<uint8_t*>(late_buffer);
                 size_t late_mismatches = 0;
                 for (size_t i = 0; i < kLength; ++i) {
@@ -1334,18 +1482,10 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
                 for (size_t i = 0; i < kLength; ++i) {
                     local_bytes[i] = patternByte(i, 99);
                 }
-                int32_t late_rc = 0;
-                if (io_thread == 0) {
-                    late_rc = HcommWriteNbiOnThread(
-                        io_thread, channel, reinterpret_cast<void*>(late_addr),
-                        reinterpret_cast<const void*>(host_buffer), kLength);
-                } else {
-                    late_rc = HcommWriteOnThread(
-                        io_thread, channel, reinterpret_cast<void*>(late_addr),
-                        reinterpret_cast<const void*>(host_buffer), kLength);
-                }
-                const int32_t late_drain =
-                    HcommChannelDrainOnThread(io_thread, channel);
+                int32_t late_rc = dataWrite(
+                    io_thread, channel, reinterpret_cast<void*>(late_addr),
+                    reinterpret_cast<const void*>(host_buffer), kLength);
+                const int32_t late_drain = dataDrain(io_thread, channel);
                 item(2, "late write rc=" + std::to_string(late_rc) +
                             " drain rc=" + std::to_string(late_drain) +
                             (late_rc == 0 && late_drain == 0
@@ -1362,7 +1502,8 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     }
 #endif
 
-    (void)HcommChannelFenceOnThread(io_thread, channel);
+    (void)dataFence(io_thread, channel);
+    g_aicpu_launcher.reset();
     entering("HcommChannelDestroy");
     rc = HcommChannelDestroy(&channel, 1);
     item(3, "HcommChannelDestroy rc=" + std::to_string(rc));

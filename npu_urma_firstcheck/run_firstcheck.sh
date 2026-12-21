@@ -272,6 +272,50 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
     exit 4
   fi
   echo "probe built: ${PROBE}"
+
+  AICPU_KERNEL="${OUT}/libhcomm_probe_aicpu.so"
+  g++ -std=c++17 -O2 -fPIC -shared \
+      "${SCRIPT_DIR}/hcomm_probe_aicpu.cpp" "${INC_FLAGS[@]}" \
+      -o "${AICPU_KERNEL}" > "${OUT}/01_aicpu_build.log" 2>&1
+  if [[ $? -ne 0 ]]; then
+    echo "ERROR: AICPU kernel build failed, see ${OUT}/01_aicpu_build.log" >&2
+    tail -n 30 "${OUT}/01_aicpu_build.log" >&2
+    exit 4
+  fi
+  export HCOMM_PROBE_AICPU_JSON="${OUT}/hcomm_probe_aicpu.json"
+  cat > "${HCOMM_PROBE_AICPU_JSON}" <<'JSON'
+{
+  "HcommProbeAicpuWrite": {
+    "opInfo": {
+      "opKernelLib": "AICPUKernel",
+      "kernelSo": "libhcomm_probe_aicpu.so",
+      "functionName": "HcommProbeAicpuWrite"
+    }
+  },
+  "HcommProbeAicpuRead": {
+    "opInfo": {
+      "opKernelLib": "AICPUKernel",
+      "kernelSo": "libhcomm_probe_aicpu.so",
+      "functionName": "HcommProbeAicpuRead"
+    }
+  },
+  "HcommProbeAicpuDrain": {
+    "opInfo": {
+      "opKernelLib": "AICPUKernel",
+      "kernelSo": "libhcomm_probe_aicpu.so",
+      "functionName": "HcommProbeAicpuDrain"
+    }
+  },
+  "HcommProbeAicpuFence": {
+    "opInfo": {
+      "opKernelLib": "AICPUKernel",
+      "kernelSo": "libhcomm_probe_aicpu.so",
+      "functionName": "HcommProbeAicpuFence"
+    }
+  }
+}
+JSON
+  echo "AICPU kernel built: ${AICPU_KERNEL}"
 fi
 
 # --------------------------------------------------------------------------
@@ -397,12 +441,10 @@ verdict_or_skip() {
 
 echo
 echo "===== first-check verdict ====="
-verdict 1 'D2D_WRITE_S2C .*result=PASS' "${OUT}/10_npu_npu_server.log" "D2D server-to-client WRITE payload verified"
-verdict 1 'D2D_WRITE_C2S .*result=PASS' "${OUT}/10_npu_npu_server.log" "D2D client-to-server WRITE payload verified"
-verdict 1 'D2D_READ_S2C .*result=PASS' "${OUT}/10_npu_npu_server.log" "D2D server-to-client READ payload verified"
-verdict 1 'D2D_READ_C2S .*result=PASS' "${OUT}/10_npu_npu_server.log" "D2D client-to-server READ payload verified"
-verdict_or_skip 1 'D2H_WRITE .*result=PASS' 'HOST<->DEVICE data cases SKIP:' "${OUT}/10_npu_cpu_server.log" "DEVICE to HOST WRITE payload verified"
-verdict_or_skip 1 'D2H_READ .*result=PASS' 'HOST<->DEVICE data cases SKIP:' "${OUT}/10_npu_cpu_server.log" "DEVICE to HOST READ payload verified"
+verdict 1 'D2D_WRITE_C2S .*result=PASS' "${OUT}/10_npu_npu_server.log" "D2D client-initiated WRITE payload verified"
+verdict 1 'D2D_READ_S2C .*result=PASS' "${OUT}/11_npu_npu_client.log" "D2D client-initiated READ payload verified"
+verdict_or_skip 1 'D2H_WRITE_C2S .*result=PASS' 'HOST<->DEVICE data cases SKIP:' "${OUT}/10_npu_cpu_server.log" "client-initiated mixed WRITE payload verified"
+verdict_or_skip 1 'D2H_READ_S2C .*result=PASS' 'HOST<->DEVICE data cases SKIP:' "${OUT}/11_npu_cpu_client.log" "client-initiated mixed READ payload verified"
 verdict 3 'final_status=0' "${OUT}/10_npu_npu_server.log" "handshake reached READY"
 verdict 4 'HcommEndpointGetListenPort rc=0' "${OUT}/10_npu_npu_server.log" "listen port reported"
 verdict 4 'HcommChannelGetRemoteMems rc=0' "${OUT}/10_npu_npu_server.log" "exchangeAllMems exposure listed"
