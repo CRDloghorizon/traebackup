@@ -101,7 +101,7 @@ run_probe() {
   echo "ASCEND_AICPU_PATH=${ASCEND_AICPU_PATH:-<unset>}"
   echo "== npu-smi =="; (command -v npu-smi >/dev/null && npu-smi info) || echo "<npu-smi missing>"
   echo "== hccn.conf =="; (head -n 40 /etc/hccn.conf 2>/dev/null) || echo "<no /etc/hccn.conf>"
-  echo "== urma_admin show =="; (/usr/local/sbin/urma_admin show 2>&1 || urma_admin show 2>&1) || echo "<urma_admin missing>"
+  echo "== urma_admin show =="; (for candidate in /usr/local/sbin/urma_admin /usr/local/bin/urma_admin; do if [[ -x "${candidate}" ]]; then echo "using ${candidate}"; "${candidate}" show; exit; fi; done; echo "<urma_admin missing>")
   echo "== hccn_tool link =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -link -g) || echo "<hccn_tool missing>"
   echo "== hccn_tool ip =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -ip -g) || echo "<hccn_tool missing>"
   echo "== listening sockets =="; (ss -ltnp 2>/dev/null | head -n 40) || echo "<ss missing>"
@@ -414,16 +414,27 @@ PY
 
 run_pair() {
   local name="$1" server_placement="$2" client_placement="$3" oob_port="$4" channel="$5"
-  local server_eid="${6:-}" client_eid="${7:-}" allow_first_eid="${8:-0}"
+  local server_eid="${6:-}" client_eid="${7:-}" allow_first_eid="${8:-0}" host_route="${9:-0}"
+  local server_route_dev="${SERVER_DEV}" client_route_dev="${CLIENT_DEV}"
+  if [[ "${host_route}" -eq 1 && "${server_placement}" == "host" ]]; then
+    server_route_dev="${CLIENT_DEV}"
+  fi
+  if [[ "${host_route}" -eq 1 && "${client_placement}" == "host" ]]; then
+    client_route_dev="${SERVER_DEV}"
+  fi
   local server_args=(server "${oob_port}" "${channel}"
-                     --placement "${server_placement}" --device "${SERVER_DEV}")
+                     --placement "${server_placement}" --device "${server_route_dev}")
   local client_args=(client "${CLIENT_HOST}" "${oob_port}" "${channel}"
-                     --placement "${client_placement}" --device "${CLIENT_DEV}")
+                     --placement "${client_placement}" --device "${client_route_dev}")
   if [[ -n "${server_eid}" ]]; then server_args+=(--eid "${server_eid}"); fi
   if [[ -n "${client_eid}" ]]; then client_args+=(--eid "${client_eid}"); fi
   if [[ "${allow_first_eid}" -eq 1 ]]; then
     server_args+=(--allow-first-eid)
     client_args+=(--allow-first-eid)
+  fi
+  if [[ "${host_route}" -eq 1 ]]; then
+    server_args+=(--host-route)
+    client_args+=(--host-route)
   fi
 
   run_probe "${PROBE}" "${server_args[@]}" > "${OUT}/10_${name}_server.log" 2>&1 &
@@ -444,8 +455,8 @@ if [[ "${SKIP_PAIRS}" -eq 0 ]]; then
   read -r server_eid client_eid <<< "${direct_eids}"
   echo "npu_npu direct edge: server ${SERVER_DEV} eid=${server_eid} <-> client ${CLIENT_DEV} eid=${client_eid}"
   run_pair npu_npu device device 19501 probe-npunpu "${server_eid}" "${client_eid}"
-  # NPU <-> CPU: retain the old first-EID behavior as an explicit opt-in.
-  run_pair npu_cpu device host 19502 probe-npucpu "" "" 1
+  # NPU <-> CPU: pure UB CTP/URMA, with HIXL-style host route selection.
+  run_pair npu_cpu device host 19502 probe-npucpu "" "" 0 1
 fi
 
 # --------------------------------------------------------------------------

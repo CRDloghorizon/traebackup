@@ -25,10 +25,10 @@
 //   hcomm_probe eid [--device <user_dev_id>]
 //   hcomm_probe server <oob_port> <channel_name> [--placement device|host]
 //                    [--eid <32hex>] [--device <user_dev_id>]
-//                    [--allow-first-eid]
+//                    [--allow-first-eid] [--host-route]
 //   hcomm_probe client <oob_host> <oob_port> <channel_name>
 //                    [--placement device|host] [--eid <32hex>]
-//                    [--device <user_dev_id>] [--allow-first-eid]
+//                    [--device <user_dev_id>] [--allow-first-eid] [--host-route]
 
 #include <dlfcn.h>
 #include <arpa/inet.h>
@@ -44,7 +44,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -539,8 +542,15 @@ struct HostEid {
 
 std::vector<HostEid> enumerateHostEids() {
     std::vector<HostEid> result;
-    std::string output = runCommand("/usr/local/sbin/urma_admin show");
-    if (output.empty()) output = runCommand("urma_admin show 2>/dev/null");
+    std::string output;
+    for (const char* candidate :
+         {"/usr/local/sbin/urma_admin", "/usr/local/bin/urma_admin"}) {
+        output = runCommand(std::string(candidate) + " show 2>/dev/null");
+        if (!output.empty()) {
+            say(std::string("using ") + candidate);
+            break;
+        }
+    }
     if (output.empty()) {
         say("urma_admin show produced no output");
         return result;
@@ -975,9 +985,347 @@ struct EndpointChoice {
     int32_t phy_id{-1};
 };
 
+std::string queryUbDeviceName(const DriverSymbols& symbols,
+                              const std::vector<DeviceEid>& device_eids) {
+    if (symbols.dsmi_device_info == nullptr || device_eids.empty()) return {};
+    char name[64]{};
+    unsigned int size = sizeof(name);
+    const int rc = symbols.dsmi_device_info(
+        static_cast<unsigned int>(device_eids.front().logic_id), 62, 3, name,
+        &size);
+    if (rc != 0) {
+        say("dsmi_get_device_info(62,3) failed for host route rc=" +
+            std::to_string(rc));
+        return {};
+    }
+    return name;
+}
+
+struct TopoMeshLink {
+    int32_t net_layer{0};
+    int32_t local_a{0};
+    int32_t local_b{0};
+    std::vector<std::string> local_a_ports;
+    std::vector<std::string> local_b_ports;
+};
+
+size_t jsonFieldValue(const std::string& object, const char* key) {
+    const std::string quoted = std::string("\"") + key + "\"";
+    const size_t field = object.find(quoted);
+    if (field == std::string::npos) return std::string::npos;
+    const size_t colon = object.find(':', field + quoted.size());
+    if (colon == std::string::npos) return std::string::npos;
+    return object.find_first_not_of(" \t\r\n", colon + 1);
+}
+
+bool jsonIntField(const std::string& object, const char* key, int32_t& value) {
+    const size_t start = jsonFieldValue(object, key);
+    if (start == std::string::npos) return false;
+    const char* begin = object.c_str() + start;
+    char* end = nullptr;
+    const long parsed = std::strtol(begin, &end, 10);
+    if (end == begin) return false;
+    value = static_cast<int32_t>(parsed);
+    return true;
+}
+
+bool jsonStringArrayField(const std::string& object, const char* key,
+                          std::vector<std::string>& values) {
+    values.clear();
+    const size_t start = jsonFieldValue(object, key);
+    if (start == std::string::npos || object[start] != '[') return false;
+    size_t cursor = start + 1;
+    while (cursor < object.size()) {
+        cursor = object.find_first_not_of(" \t\r\n,", cursor);
+        if (cursor == std::string::npos) return false;
+        if (object[cursor] == ']') return true;
+        if (object[cursor] != '"') return false;
+        const size_t value_start = ++cursor;
+        std::string value;
+        while (cursor < object.size() && object[cursor] != '"') {
+            if (object[cursor] == '\\') return false;
+            value.push_back(object[cursor++]);
+        }
+        if (cursor == std::string::npos || cursor >= object.size() ||
+            cursor == value_start) {
+            return false;
+        }
+        ++cursor;
+        values.push_back(std::move(value));
+    }
+    return false;
+}
+
+bool parseTopoEdgeObjects(const std::string& text,
+                          std::vector<std::string>& objects) {
+    objects.clear();
+    const size_t edge_list = text.find("\"edge_list\"");
+    if (edge_list == std::string::npos) return false;
+    const size_t array = text.find('[', edge_list);
+    if (array == std::string::npos) return false;
+
+    bool in_string = false;
+    bool escaped = false;
+    int depth = 0;
+    size_t object_start = std::string::npos;
+    for (size_t i = array + 1; i < text.size(); ++i) {
+        const char c = text[i];
+        if (in_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        if (c == '"') {
+            in_string = true;
+        } else if (c == '{') {
+            if (depth++ == 0) object_start = i;
+        } else if (c == '}') {
+            if (depth == 0) return false;
+            if (--depth == 0) {
+                objects.push_back(text.substr(object_start, i - object_start + 1));
+            }
+        } else if (c == ']' && depth == 0) {
+            return !objects.empty();
+        }
+    }
+    return false;
+}
+
+bool parseTopoMeshLinks(const std::string& text,
+                        std::vector<TopoMeshLink>& links) {
+    std::vector<std::string> objects;
+    if (!parseTopoEdgeObjects(text, objects)) return false;
+    links.clear();
+    for (const auto& object : objects) {
+        TopoMeshLink link;
+        (void)jsonIntField(object, "net_layer", link.net_layer);
+        (void)jsonIntField(object, "local_a", link.local_a);
+        (void)jsonIntField(object, "local_b", link.local_b);
+        if ((jsonFieldValue(object, "local_a_ports") != std::string::npos &&
+             !jsonStringArrayField(object, "local_a_ports",
+                                   link.local_a_ports)) ||
+            (jsonFieldValue(object, "local_b_ports") != std::string::npos &&
+             !jsonStringArrayField(object, "local_b_ports",
+                                   link.local_b_ports))) {
+            return false;
+        }
+        links.push_back(std::move(link));
+    }
+    return true;
+}
+
+bool parseTopoDiePort(const std::string& text, int32_t& die_id) {
+    const size_t slash = text.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= text.size()) {
+        return false;
+    }
+    try {
+        size_t die_end = 0;
+        size_t port_end = 0;
+        const int die = std::stoi(text.substr(0, slash), &die_end);
+        const int port = std::stoi(text.substr(slash + 1), &port_end);
+        if (die_end != slash || port_end != text.size() - slash - 1 ||
+            die < 0 || die > 1 || port < 0) {
+            return false;
+        }
+        die_id = die;
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+bool resolveMeshDieId(const std::vector<TopoMeshLink>& links, int32_t phy_id,
+                      int32_t& mesh_die_id) {
+    for (const auto& link : links) {
+        if (link.net_layer != 0) continue;
+        const std::vector<std::string>* ports = nullptr;
+        if (link.local_a == phy_id) {
+            ports = &link.local_a_ports;
+        } else if (link.local_b == phy_id) {
+            ports = &link.local_b_ports;
+        } else {
+            continue;
+        }
+        if (ports->empty()) return false;
+        return parseTopoDiePort(ports->front(), mesh_die_id);
+    }
+    return false;
+}
+
+bool isServerProductForm(uint32_t mainboard) {
+    return (mainboard >= 0x21 && mainboard <= 0x2B &&
+            (mainboard % 2 == 1)) ||
+           (mainboard >= 0x40 && mainboard <= 0x46 &&
+            (mainboard % 2 == 0));
+}
+
+bool needsServer16FmTopo(uint32_t mainboard) {
+    switch (mainboard) {
+        case 0x23:
+        case 0x25:
+        case 0x27:
+        case 0x29:
+        case 0x2B:
+            return true;
+        default:
+            return false;
+    }
+}
+
+std::string resolveHostRouteTopoPath(const DriverSymbols& symbols,
+                                     const std::vector<DeviceEid>& device_eids) {
+    if (const char* override_path = std::getenv("MC_TENT_NPU_URMA_TOPO_PATH")) {
+        if (override_path[0] != '\0') return override_path;
+    }
+    if (device_eids.empty() || symbols.dcmi_mainboard == nullptr) return {};
+    unsigned int mainboard = 0;
+    if (symbols.dcmi_mainboard(device_eids.front().dev_id, &mainboard) != 0) {
+        say("dcmiv2_get_mainboard_id failed while resolving the topology");
+        return {};
+    }
+
+    uint32_t super_pod_type = 0;
+    if (symbols.dcmi_device_info != nullptr) {
+        DcmiSpodInfo info{};
+        unsigned int size = sizeof(info);
+        if (symbols.dcmi_device_info(device_eids.front().dev_id, 12, 1, &info,
+                                     &size) == 0 &&
+            size >= sizeof(info)) {
+            super_pod_type = info.super_pod_type;
+        }
+    }
+
+    const char* file_name = nullptr;
+    switch (mainboard) {
+        case 0x3:
+        case 0x5:
+        case 0x7:
+            file_name = "atlas_950_1.json";
+            break;
+        case 0x2D:
+        case 0x2F:
+            file_name = "atlas_950_2.json";
+            break;
+        case 0x44:
+            file_name = "atlas_850_3.json";
+            break;
+        case 0x46:
+            file_name = "atlas_550EL_100.json";
+            break;
+        case 0x48:
+            file_name = "atlas_550EL_200.json";
+            break;
+        default:
+            break;
+    }
+    if (file_name == nullptr && isServerProductForm(mainboard)) {
+        file_name = needsServer16FmTopo(mainboard) && super_pod_type == 3
+                        ? "atlas_850_2.json"
+                        : "atlas_850_1.json";
+    }
+    if (file_name == nullptr) {
+        say("no topology file matches mainboard=" + std::to_string(mainboard));
+        return {};
+    }
+    return std::string("/usr/local/Ascend/driver/topo/950/") + file_name;
+}
+
+bool resolveHostRouteMeshDieId(const DriverSymbols& symbols,
+                               const std::vector<DeviceEid>& device_eids,
+                               int32_t& mesh_die_id) {
+    const std::string topo_path = resolveHostRouteTopoPath(symbols, device_eids);
+    if (topo_path.empty()) return false;
+    std::ifstream file(topo_path);
+    if (!file.is_open()) {
+        say("cannot open host-route topology " + topo_path);
+        return false;
+    }
+    const std::string text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    std::vector<TopoMeshLink> links;
+    if (!parseTopoMeshLinks(text, links)) {
+        say("cannot parse host-route topology " + topo_path);
+        return false;
+    }
+    if (!resolveMeshDieId(links, device_eids.front().phy_id, mesh_die_id)) {
+        say("no fullmesh port for phy=" +
+            std::to_string(device_eids.front().phy_id) + " in " + topo_path);
+        return false;
+    }
+    say("host route topo=" + topo_path + " phy=" +
+        std::to_string(device_eids.front().phy_id) + " mesh_die_id=" +
+        std::to_string(mesh_die_id));
+    return true;
+}
+
+bool selectHostRouteDeviceEid(const DriverSymbols& symbols,
+                              const std::vector<DeviceEid>& device_eids,
+                              int32_t mesh_die_id, DeviceEid& selected) {
+    if (device_eids.empty() || symbols.dcmi_mainboard == nullptr ||
+        mesh_die_id < 0 || mesh_die_id > 1) {
+        say("host route needs a device EID list, mainboard id and mesh die");
+        return false;
+    }
+    const int32_t non_mesh_die = 1 - mesh_die_id;
+    unsigned int mainboard = 0;
+    const int rc = symbols.dcmi_mainboard(
+        static_cast<unsigned int>(device_eids.front().dev_id), &mainboard);
+    if (rc != 0) {
+        say("dcmiv2_get_mainboard_id failed for host route rc=" +
+            std::to_string(rc));
+        return false;
+    }
+
+    std::map<unsigned int, std::vector<DeviceEid>> groups;
+    for (const auto& entry : device_eids) groups[entry.urma_dev_index].push_back(entry);
+    std::vector<DeviceEid> candidates;
+    if (isServerProductForm(mainboard)) {
+        // Server route: standalone non-PG EID on the non-mesh die.
+        for (const auto& [index, entries] : groups) {
+            if (entries.size() != 1 || entries.front().info.port_group ||
+                entries.front().info.die != non_mesh_die) {
+                continue;
+            }
+            candidates.push_back(entries.front());
+        }
+    } else {
+        // PoD route: PG EID from a 2 physical + 1 PG group on the non-mesh die.
+        for (const auto& [index, entries] : groups) {
+            if (entries.size() != 3) continue;
+            for (const auto& entry : entries) {
+                if (entry.info.port_group && entry.info.die == non_mesh_die) {
+                    candidates.push_back(entry);
+                }
+            }
+        }
+    }
+    if (candidates.size() != 1) {
+        say("host route found " + std::to_string(candidates.size()) +
+            " device EID candidates on non_mesh_die=" +
+            std::to_string(non_mesh_die) +
+            "; pass --eid after checking the topology instead of selecting "
+            "an arbitrary EID");
+        return false;
+    }
+    selected = candidates.front();
+    say("selected host-route device EID " + selected.hex +
+        " from urma_dev_index " +
+        std::to_string(selected.urma_dev_index) + " mainboard=" +
+        std::to_string(mainboard) + " mesh_die_id=" +
+        std::to_string(mesh_die_id) + " non_mesh_die=" +
+        std::to_string(non_mesh_die));
+    return true;
+}
+
 bool buildEndpoint(int32_t user_dev_id, bool host_placement,
                    const std::string& eid_override, bool allow_first_eid,
-                   EndpointChoice& out) {
+                   bool host_route, EndpointChoice& out) {
     if (EndpointDescInit(&out.desc, 1) != 0) return false;
     out.desc.protocol = COMM_PROTOCOL_UB_CTP;
 
@@ -997,6 +1345,32 @@ bool buildEndpoint(int32_t user_dev_id, bool host_placement,
             return true;
         }
         const auto host_eids = enumerateHostEids();
+        if (host_route) {
+            const DriverSymbols symbols = loadDrivers();
+            const auto device_eids = enumerateDeviceEids(symbols, user_dev_id);
+            const std::string ub_name = queryUbDeviceName(symbols, device_eids);
+            if (ub_name.empty()) {
+                say("cannot resolve the UB device name for the host route");
+                return false;
+            }
+            for (const auto& entry : host_eids) {
+                if (entry.device_name != ub_name || !entry.port_group ||
+                    !entry.link_up) {
+                    continue;
+                }
+                if (!hexToEid(entry.hex, eid)) continue;
+                out.eid_hex = entry.hex;
+                out.phy_id = device_eids.front().phy_id;
+                out.desc.commAddr.type = COMM_ADDR_TYPE_EID;
+                std::memcpy(out.desc.commAddr.eid, eid, sizeof(eid));
+                out.desc.loc.locType = ENDPOINT_LOC_TYPE_HOST;
+                say("selected host-route EID " + entry.hex + " ub_name=" +
+                    ub_name);
+                return true;
+            }
+            say("no host PG EID matches UB device name " + ub_name);
+            return false;
+        }
         for (const auto& entry : host_eids) {
             if (!entry.port_group || !entry.link_up) continue;
             if (!hexToEid(entry.hex, eid)) continue;
@@ -1040,6 +1414,19 @@ bool buildEndpoint(int32_t user_dev_id, bool host_placement,
         return false;
     }
 
+    if (host_route) {
+        int32_t mesh_die_id = -1;
+        if (!resolveHostRouteMeshDieId(symbols, device_eids, mesh_die_id)) {
+            return false;
+        }
+        DeviceEid route;
+        if (!selectHostRouteDeviceEid(symbols, device_eids, mesh_die_id,
+                                      route)) {
+            return false;
+        }
+        return choose_device(route);
+    }
+
     if (allow_first_eid) {
         for (const auto& entry : device_eids) {
             if (entry.info.port_group || entry.info.scale_out) continue;
@@ -1057,7 +1444,7 @@ bool buildEndpoint(int32_t user_dev_id, bool host_placement,
 int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
             const std::string& channel_name, bool host_placement,
             const std::string& eid_override, bool allow_first_eid,
-            int32_t user_dev_id) {
+            bool host_route, int32_t user_dev_id) {
     g_prefix = is_server ? "[server]" : "[client]";
     unsigned watchdog_seconds = 30;
     if (const char* env = std::getenv("PROBE_WATCHDOG_SEC")) {
@@ -1102,7 +1489,7 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
 
     EndpointChoice local;
     if (!buildEndpoint(user_dev_id, host_placement, eid_override,
-                       allow_first_eid, local)) {
+                       allow_first_eid, host_route, local)) {
         return 2;
     }
 
@@ -1577,6 +1964,7 @@ int main(int argc, char** argv) {
         argValue(argc, argv, "--placement", "device") == "host";
     const std::string eid_override = argValue(argc, argv, "--eid", "");
     const bool allow_first_eid = argFlag(argc, argv, "--allow-first-eid");
+    const bool host_route = argFlag(argc, argv, "--host-route");
 
     if (mode == "server") {
         if (argc < 4) {
@@ -1587,7 +1975,7 @@ int main(int argc, char** argv) {
         }
         return runPeer(true, "", static_cast<uint16_t>(std::atoi(argv[2])),
                        argv[3], host_placement, eid_override, allow_first_eid,
-                       user_dev_id);
+                       host_route, user_dev_id);
     }
 
     if (mode == "client") {
@@ -1600,7 +1988,7 @@ int main(int argc, char** argv) {
         return runPeer(false, argv[2],
                        static_cast<uint16_t>(std::atoi(argv[3])), argv[4],
                        host_placement, eid_override, allow_first_eid,
-                       user_dev_id);
+                       host_route, user_dev_id);
     }
 
     (void)argFlag(argc, argv, "--help");
