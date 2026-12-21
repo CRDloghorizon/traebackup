@@ -172,6 +172,37 @@ find_cann_file() {
   printf '%s\n' "${matches[0]}"
 }
 
+find_cann_file_prefer() {
+  local label="$1"
+  local preferred_dir="$2"
+  shift 2
+  local matches=()
+  local match
+  while IFS= read -r match; do
+    matches+=("${match}")
+  done < <(find "${CANN_ROOT}" "$@" -print 2>/dev/null | sort)
+  if [[ ${#matches[@]} -eq 0 ]]; then
+    echo "ERROR: ${label} was not found under CANN package ${CANN_ROOT}" >&2
+    return 1
+  fi
+  local selected=""
+  for match in "${matches[@]}"; do
+    if [[ "$(dirname "${match}")" == "${preferred_dir}" ]]; then
+      selected="${match}"
+      break
+    fi
+  done
+  if [[ -z "${selected}" ]]; then
+    selected="${matches[0]}"
+  fi
+  if [[ ${#matches[@]} -gt 1 ]]; then
+    echo "NOTE: multiple ${label} entries found under ${CANN_ROOT};" \
+         "using ${selected}" >&2
+    printf 'NOTE: candidate %s\n' "${matches[@]}" >&2
+  fi
+  printf '%s\n' "${selected}"
+}
+
 HCOMM_HEADER="$(find_cann_file "hcomm_primitives.h" \
   -type f -path '*/include/hcomm/hcomm_primitives.h')" || exit 3
 HCOMM_INCLUDE="$(dirname "${HCOMM_HEADER}")"
@@ -185,9 +216,11 @@ add_include "${HCOMM_INCLUDE}"
 
 ACL_HEADER="$(find_cann_file "acl/acl_rt.h" \
   -type f -path '*/include/acl/acl_rt.h')" || exit 3
-add_include "$(dirname "$(dirname "${ACL_HEADER}")")"
+ACL_INCLUDE="$(dirname "$(dirname "${ACL_HEADER}")")"
+add_include "${ACL_INCLUDE}"
 
-SECUREC_HEADER="$(find_cann_file "securec.h" -type f -name securec.h)" || exit 3
+SECUREC_HEADER="$(find_cann_file_prefer "securec.h" "${ACL_INCLUDE}" \
+  -type f -name securec.h)" || exit 3
 add_include "$(dirname "${SECUREC_HEADER}")"
 
 HCOMM_LIBRARY="$(find_cann_file "libhcomm.so" -type f -name libhcomm.so)" || exit 3
