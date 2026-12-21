@@ -544,12 +544,17 @@ std::vector<HostEid> enumerateHostEids() {
     std::vector<HostEid> result;
     std::string output;
     for (const char* candidate :
-         {"/usr/local/sbin/urma_admin", "/usr/local/bin/urma_admin"}) {
+         {"/usr/local/sbin/urma_admin", "/usr/local/bin/urma_admin",
+          "/usr/sbin/urma_admin", "/usr/bin/urma_admin"}) {
         output = runCommand(std::string(candidate) + " show 2>/dev/null");
         if (!output.empty()) {
             say(std::string("using ") + candidate);
             break;
         }
+    }
+    if (output.empty()) {
+        output = runCommand("urma_admin show 2>/dev/null");
+        if (!output.empty()) say("using urma_admin from PATH");
     }
     if (output.empty()) {
         say("urma_admin show produced no output");

@@ -101,7 +101,7 @@ run_probe() {
   echo "ASCEND_AICPU_PATH=${ASCEND_AICPU_PATH:-<unset>}"
   echo "== npu-smi =="; (command -v npu-smi >/dev/null && npu-smi info) || echo "<npu-smi missing>"
   echo "== hccn.conf =="; (head -n 40 /etc/hccn.conf 2>/dev/null) || echo "<no /etc/hccn.conf>"
-  echo "== urma_admin show =="; (for candidate in /usr/local/sbin/urma_admin /usr/local/bin/urma_admin; do if [[ -x "${candidate}" ]]; then echo "using ${candidate}"; "${candidate}" show; exit; fi; done; echo "<urma_admin missing>")
+  echo "== urma_admin show =="; (for candidate in /usr/local/sbin/urma_admin /usr/local/bin/urma_admin /usr/sbin/urma_admin /usr/bin/urma_admin; do if [[ -x "${candidate}" ]]; then echo "using ${candidate}"; "${candidate}" show; exit; fi; done; if command -v urma_admin >/dev/null 2>&1; then candidate="$(command -v urma_admin)"; echo "using ${candidate}"; "${candidate}" show; else echo "<urma_admin missing>"; fi)
   echo "== hccn_tool link =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -link -g) || echo "<hccn_tool missing>"
   echo "== hccn_tool ip =="; (command -v hccn_tool >/dev/null && hccn_tool -i "${DEV_ID}" -ip -g) || echo "<hccn_tool missing>"
   echo "== listening sockets =="; (ss -ltnp 2>/dev/null | head -n 40) || echo "<ss missing>"
