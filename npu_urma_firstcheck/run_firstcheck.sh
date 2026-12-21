@@ -316,6 +316,38 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
 }
 JSON
   echo "AICPU kernel built: ${AICPU_KERNEL}"
+
+  # AICPU kernels are loaded from a registered package on the device, not from
+  # the JSON's directory. Match CANN's aicpu_kernels_device package layout.
+  AICPU_PACKAGE_NAME="hcomm_probe_aicpu.tar.gz"
+  AICPU_PACKAGE_ROOT="${OUT}/aicpu_kernels_device"
+  mkdir -p "${AICPU_PACKAGE_ROOT}" || exit 4
+  cp "${AICPU_KERNEL}" "${AICPU_PACKAGE_ROOT}/" || exit 4
+  AICPU_PACKAGE="${OUT}/${AICPU_PACKAGE_NAME}"
+  tar -czf "${AICPU_PACKAGE}" -C "${OUT}" aicpu_kernels_device || exit 4
+  AICPU_PACKAGE_DIR="${CANN_ROOT}/opp/built-in/op_impl/aicpu/kernel"
+  mkdir -p "${AICPU_PACKAGE_DIR}" || exit 4
+  cp "${AICPU_PACKAGE}" "${AICPU_PACKAGE_DIR}/${AICPU_PACKAGE_NAME}" || exit 4
+
+  AICPU_LOAD_INI="${CANN_ROOT}/conf/ascend_package_load.ini"
+  if [[ ! -f "${AICPU_LOAD_INI}" ]]; then
+    echo "ERROR: CANN AICPU package config is missing: ${AICPU_LOAD_INI}" >&2
+    exit 4
+  fi
+  if ! grep -qE "^[[:space:]]*name:[[:space:]]*${AICPU_PACKAGE_NAME}[[:space:]]*$" \
+       "${AICPU_LOAD_INI}"; then
+    cp "${AICPU_LOAD_INI}" "${OUT}/ascend_package_load.ini.before" || exit 4
+    printf '\n' >> "${AICPU_LOAD_INI}" || exit 4
+    cat >> "${AICPU_LOAD_INI}" <<EOF
+name:${AICPU_PACKAGE_NAME}
+install_path:2
+optional:true
+package_path:opp/built-in/op_impl/aicpu/kernel
+load_as_per_soc:false
+EOF
+  fi
+  echo "AICPU package installed: ${AICPU_PACKAGE_DIR}/${AICPU_PACKAGE_NAME}"
+  echo "AICPU package config: ${AICPU_LOAD_INI}"
 fi
 
 # --------------------------------------------------------------------------

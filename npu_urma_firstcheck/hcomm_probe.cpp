@@ -859,7 +859,7 @@ bool runDataCase(bool is_write, bool local_active, const char* name,
                 " verify_copy_rc=" + std::to_string(verify_copy_rc) +
                 " mismatches=" + std::to_string(mismatches) + " result=" +
                 (passed ? "PASS" : "FAIL"));
-    return true;
+    return passed;
 }
 
 // ---------------------------------------------------------------------------
@@ -1502,7 +1502,9 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     }
 #endif
 
-    (void)dataFence(io_thread, channel);
+    if (io_thread == 0 || g_aicpu_launcher) {
+        (void)dataFence(io_thread, channel);
+    }
     g_aicpu_launcher.reset();
     entering("HcommChannelDestroy");
     rc = HcommChannelDestroy(&channel, 1);
