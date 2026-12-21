@@ -149,48 +149,43 @@ if [[ ! -f "${CANN_ROOT}/set_env.sh" ]]; then
   exit 3
 fi
 
-# Locate real files only inside the sourced CANN package. Never fall back to
-# system installations or pick arbitrarily between multiple package entries.
+# Match HIXL's package layout first: include/ and lib64 below the sourced CANN
+# root. Recursive discovery is only a fallback for packages with another layout.
 find_cann_file() {
   local label="$1"
-  shift
-  local matches=()
-  local match
-  while IFS= read -r match; do
-    matches+=("${match}")
-  done < <(find "${CANN_ROOT}" "$@" -print 2>/dev/null)
-  if [[ ${#matches[@]} -eq 0 ]]; then
-    echo "ERROR: ${label} was not found under CANN package ${CANN_ROOT}" >&2
-    return 1
-  fi
-  if [[ ${#matches[@]} -ne 1 ]]; then
-    echo "ERROR: multiple ${label} entries found under ${CANN_ROOT};" >&2
-    echo "       refusing to choose one implicitly:" >&2
-    printf '       %s\n' "${matches[@]}" >&2
-    return 1
-  fi
-  printf '%s\n' "${matches[0]}"
-}
-
-find_cann_file_prefer() {
-  local label="$1"
-  local preferred_dir="$2"
-  shift 2
-  local matches=()
-  local match
-  while IFS= read -r match; do
-    matches+=("${match}")
-  done < <(find "${CANN_ROOT}" "$@" -print 2>/dev/null | sort)
-  if [[ ${#matches[@]} -eq 0 ]]; then
-    echo "ERROR: ${label} was not found under CANN package ${CANN_ROOT}" >&2
-    return 1
-  fi
-  local selected=""
-  for match in "${matches[@]}"; do
-    if [[ "$(dirname "${match}")" == "${preferred_dir}" ]]; then
-      selected="${match}"
-      break
+  local filename="$2"
+  local path_pattern="$3"
+  local preferred_dir="$4"
+  local fallback_dir="${5:-}"
+  local dir match selected
+  for dir in "${preferred_dir}" "${fallback_dir}"; do
+    if [[ -n "${dir}" && -f "${dir}/${filename}" ]]; then
+      printf '%s\n' "${dir}/${filename}"
+      return 0
     fi
+  done
+
+  local matches=()
+  local find_args=(-name "${filename}")
+  if [[ -n "${path_pattern}" ]]; then
+    find_args+=(-path "${path_pattern}")
+  fi
+  while IFS= read -r match; do
+    [[ -f "${match}" ]] && matches+=("${match}")
+  done < <(find "${CANN_ROOT}" "${find_args[@]}" -print 2>/dev/null | sort)
+  if [[ ${#matches[@]} -eq 0 ]]; then
+    echo "ERROR: ${label} was not found under CANN package ${CANN_ROOT}" >&2
+    return 1
+  fi
+
+  selected=""
+  for dir in "${preferred_dir}" "${fallback_dir}"; do
+    for match in "${matches[@]}"; do
+      if [[ -n "${dir}" && "$(dirname "${match}")" == "${dir}" ]]; then
+        selected="${match}"
+        break 2
+      fi
+    done
   done
   if [[ -z "${selected}" ]]; then
     selected="${matches[0]}"
@@ -203,8 +198,8 @@ find_cann_file_prefer() {
   printf '%s\n' "${selected}"
 }
 
-HCOMM_HEADER="$(find_cann_file "hcomm_primitives.h" \
-  -type f -path '*/include/hcomm/hcomm_primitives.h')" || exit 3
+HCOMM_HEADER="$(find_cann_file "hcomm_primitives.h" hcomm_primitives.h \
+  '*/include/hcomm/hcomm_primitives.h' "${CANN_ROOT}/include/hcomm")" || exit 3
 HCOMM_INCLUDE="$(dirname "${HCOMM_HEADER}")"
 for required_header in hcomm_channel.h hcomm_res.h hcomm_res_defs.h; do
   if [[ ! -f "${HCOMM_INCLUDE}/${required_header}" ]]; then
@@ -214,20 +209,23 @@ for required_header in hcomm_channel.h hcomm_res.h hcomm_res_defs.h; do
 done
 add_include "${HCOMM_INCLUDE}"
 
-ACL_HEADER="$(find_cann_file "acl/acl_rt.h" \
-  -type f -path '*/include/acl/acl_rt.h')" || exit 3
+ACL_HEADER="$(find_cann_file "acl/acl_rt.h" acl_rt.h \
+  '*/include/acl/acl_rt.h' "${CANN_ROOT}/include/acl")" || exit 3
 ACL_INCLUDE="$(dirname "$(dirname "${ACL_HEADER}")")"
 add_include "${ACL_INCLUDE}"
 
-SECUREC_HEADER="$(find_cann_file_prefer "securec.h" "${ACL_INCLUDE}" \
-  -type f -name securec.h)" || exit 3
+SECUREC_HEADER="$(find_cann_file "securec.h" securec.h "" \
+  "${ACL_INCLUDE}" "${CANN_ROOT}/include")" || exit 3
 add_include "$(dirname "${SECUREC_HEADER}")"
 
-HCOMM_LIBRARY="$(find_cann_file "libhcomm.so" -type f -name libhcomm.so)" || exit 3
-ASCENDCL_LIBRARY="$(find_cann_file "libascendcl.so" -type f -name libascendcl.so)" || exit 3
-SEC_LIBRARY="$(find_cann_file "libc_sec.so" -type f -name libc_sec.so)" || exit 3
-
+HCOMM_LIBRARY="$(find_cann_file "libhcomm.so" libhcomm.so "" \
+  "${CANN_ROOT}/lib64")" || exit 3
 HCOMM_LIB_DIR="$(dirname "${HCOMM_LIBRARY}")"
+ASCENDCL_LIBRARY="$(find_cann_file "libascendcl.so" libascendcl.so "" \
+  "${CANN_ROOT}/lib64" "${HCOMM_LIB_DIR}")" || exit 3
+SEC_LIBRARY="$(find_cann_file "libc_sec.so" libc_sec.so "" \
+  "${CANN_ROOT}/lib64" "${HCOMM_LIB_DIR}")" || exit 3
+
 ASCENDCL_LIB_DIR="$(dirname "${ASCENDCL_LIBRARY}")"
 SEC_LIB_DIR="$(dirname "${SEC_LIBRARY}")"
 add_link_dir "${HCOMM_LIB_DIR}"
