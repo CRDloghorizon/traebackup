@@ -1476,20 +1476,19 @@ int runPeer(bool is_server, const std::string& oob_host, uint16_t oob_port,
     }
     say("user device id = " + std::to_string(user_dev_id) +
         ", placement = " + (host_placement ? "host" : "device"));
-    if (!host_placement) {
-        // A host endpoint needs no device, so only a device endpoint binds one.
-        uint32_t visible = 0;
-        (void)aclrtGetDeviceCount(&visible);
-        const aclError set_rc = aclrtSetDevice(user_dev_id);
-        if (set_rc != ACL_SUCCESS) {
-            item(6, "aclrtSetDevice(" + std::to_string(user_dev_id) +
-                        ") rc=" + std::to_string(static_cast<int>(set_rc)) +
-                        " visible_devices=" + std::to_string(visible) +
-                        " -- --device is the visible device index; check "
-                        "ASCEND_RT_VISIBLE_DEVICES and whether the card is "
-                        "occupied (npu-smi info -t usages)");
-            return 2;
-        }
+    // CpuUrmaEndpoint::Init calls hrtGetDevice for HOST as well as DEVICE, so
+    // both placements need a current device before HcommEndpointCreate.
+    uint32_t visible = 0;
+    (void)aclrtGetDeviceCount(&visible);
+    const aclError set_rc = aclrtSetDevice(user_dev_id);
+    if (set_rc != ACL_SUCCESS) {
+        item(6, "aclrtSetDevice(" + std::to_string(user_dev_id) +
+                    ") rc=" + std::to_string(static_cast<int>(set_rc)) +
+                    " visible_devices=" + std::to_string(visible) +
+                    " -- --device is the visible device index; check "
+                    "ASCEND_RT_VISIBLE_DEVICES and whether the card is "
+                    "occupied (npu-smi info -t usages)");
+        return 2;
     }
 
     EndpointChoice local;
