@@ -1919,5 +1919,121 @@ CreateQp(INIT)
 
 ---
 
+## 9. `H2N_UB_LB` 属性修改时机与动态切换方案（含代价）
+
+> 本节补充：`H2N_UB_LB` 加入后应在哪个阶段设置，以及“能否在传输任务中清空 QP 后再修改”的三个可落地建议方案与代价。
+
+### 9.1 结论先行
+
+1. **不建议在 `InitializeQp` 中修改**：默认应在 `NativeVerbs::Connect()` 的 **RTS 之后**调用 `ibv_modify_qp_extend(mask=H2N_UB_LB)`，与现有 `roce_set_qp_lb_value` 的时机一致；除非驱动明确要求并允许在 INIT 阶段设置，才前移到 `InitializeQp` 中 `ibv_modify_qp(INIT)` 之后。
+2. **不能在传输任务进行中直接修改同一个 QP 的属性**：`H2N_UB_LB` 是 per-QP 属性，会影响该 QP 上所有后续流量；在途 WR/异步任务存在时修改会导致行为不可控、驱动可能拒绝、两端属性不一致。
+3. **HIXL 当前没有“清空 QP 后原地复用”的语义**：`StopQp()` / `StopNativeQp()` 会设置 `IBV_QPS_ERR` 并 `ibv_destroy_qp` / `ibv_destroy_cq`，`DisconnectLocked()` 会清空 outstanding/pending/异步任务并重置 channel 状态；重新建链需要重新 `DoConnect()`，生成新 QPN/PSN 并重新握手。
+4. 对于“ctrl FE 400Gbps、data FE 800Gbps”这类并存需求，最稳妥的是**拆成独立 channel/QP，创建时一次性设置属性**，不做运行中动态修改。
+
+### 9.2 方案 A：拆分为独立 QP/channel（推荐）
+
+**思路**：H2N ctrl FE、H2N data FE、D2N 各自使用独立 channel/QP，复用同一对 IP，通过不同 `channel_index` / 连接区分；每个 QP 在创建并进入 RTS 后一次性设置自己的属性。
+
+```text
+Channel A (ctrl FE)  -> QP_A -> RTS -> ibv_modify_qp_extend(H2N_UB_LB=400)
+Channel B (data FE)  -> QP_B -> RTS -> 不调用（或按驱动设 800/FULL）
+Channel C (D2N)      -> QP_C -> RTS -> 不调用
+```
+
+**实现要点**：
+- 在 `ChannelDesc` 增加 flow role / `h2n_control_qp` / `h2n_ub_lb`；
+- client 通过 `GlobalResourceConfig` JSON 或显式接口为管控 client 设置 role/value；
+- server 通过版本化 `CreateChannelReq` 获取 role/value，并填入服务端 `ChannelDesc`；
+- `HostRoceChannel::Configure()` 透传到 `HostRoceConfig`；
+- `NativeVerbs::Connect()` 在 RTS 后仅对 `h2n_control_qp=true` 的 QP 调用 `ibv_modify_qp_extend`；
+- `ConnectFlushPair()` 强制清零管控字段，避免内部 flush QP 被限速。
+
+**优点**：
+- 管控流与业务流属性完全隔离，互不影响；
+- 无运行中修改，无中断，不需要两端动态同步协议；
+- 与现有 HIXL 单通道单 QP、握手和 `plane` 轮询机制兼容。
+
+**代价**：
+- 多占一个 channel/QP 及其 CQ、MR、握手连接资源；
+- 调用方需把管控流与业务流拆成独立 client/channel（同一 engine 实例的全局配置共享时，需独立 client/engine 或扩展按 flow 配置能力）；
+- 服务端需支持版本化的 flow role 透传和校验；老版本服务端只能拒绝管控 channel，普通流不受影响；
+- 需要额外维护 ctrl/data 两条流的任务路由逻辑。
+
+### 9.3 方案 B：销毁旧 QP 并重新建链
+
+**思路**：需要切换某个 channel 的 `H2N_UB_LB` 时，不在旧 QP 上修改，而是停止该 channel、销毁 QP，再用新配置重新建链。
+
+```text
+1. 停止向该 channel 提交新任务（阻止新 SubmitTransfer）
+2. 等待 outstanding WR / pending / flag_tasks / async_handles 全部完成或主动 Fail/Cancel
+3. Disconnect / StopQp：销毁旧 QP/CQ
+4. 用新的 HostRoceConfig（新的 H2N_UB_LB 值）重新 DoConnect
+   -> ibv_create_qp -> INIT -> 握手 -> RTR -> RTS -> ApplyH2nControlAttr
+```
+
+**优点**：
+- 不依赖驱动支持 RTS 动态修改，兼容性最好；
+- 新 QP 状态干净，属性一定按新配置生效；
+- 与现有 HIXL 生命周期（Disconnect/Connect）一致。
+
+**代价**：
+- QPN/PSN 变化，需要重新握手，业务有短时中断；
+- 切换期间不能传输，不适合频繁动态切换；
+- 需要上层处理重连、失败重试和任务重发；
+- 若 `StopQp()` 失败进入 quarantine，旧 QP/PD/MR 会保留到进程退出，资源不能立即回收；
+- 同样需要两端配置一致：client 改了值后，server 也必须用新值重新建链，否则两端属性不一致。
+
+### 9.4 方案 C：RTS 空闲态动态修改（需驱动明确支持）
+
+**思路**：如果驱动文档明确允许在 `IBV_QPS_RTS` 且 QP 完全空闲时调用 `ibv_modify_qp_extend(H2N_UB_LB)`，可以在不销毁 QP 的情况下修改属性。
+
+**前提条件**：
+1. 驱动支持在 RTS 空闲态调用 `ibv_modify_qp_extend(H2N_UB_LB)`，且不要求 QP 退回 INIT/RTR；
+2. 驱动允许只修改该属性且保留 `plane/lb_value/feature/qos` 等其他属性；
+3. 两端能同步修改（client/server 都在同一 quiesce 点更新），且更新失败可回滚或销毁重建。
+
+**HIXL 需要新增的 quiesce 流程**：
+```text
+1. 加 channel 锁，设置 quiescing 标志，拒绝新 SubmitTransfer
+2. DrainReady() 清空 outstanding_，确认 pending_ 为空
+3. 等待 async_handles_/flag_tasks_ 全部进入终态
+4. 确认没有未回收 CQE
+5. 调用 ibv_modify_qp_extend(mask=H2N_UB_LB, value=newValue)
+6. 通过控制面通知对端同步更新，或两端约定同时切换
+7. 解除 quiescing，恢复任务提交
+```
+
+**优点**：
+- 不销毁 QP，不改变 QPN/PSN，无重新握手；
+- 切换延迟相对较小（但仍需等待在途任务清空）。
+
+**代价与风险**：
+- 强依赖驱动能力；驱动不支持时无法使用；
+- HIXL 当前没有该动态修改 API、没有 quiesce 状态机、没有两端同步协议，需要新增较多代码和状态校验；
+- 仍不能做到“同一个 QP 上 ctrl 任务 400Gbps、data 任务 800Gbps 并存”，只能整 QP 切换限速策略；
+- 修改失败可能影响 QP 可用性，需要回滚或退化为销毁重建；
+- 在途任务清空期间业务会短暂停顿，仍需上层协调；
+- 与 `roce_set_qp_lb_value`、feature 等扩展属性的调用顺序需要和驱动确认，避免互相覆盖。
+
+### 9.5 三个方案对比
+
+| 维度 | 方案 A：独立 QP/channel（推荐） | 方案 B：销毁重建 | 方案 C：RTS 空闲态动态改 |
+|---|---|---|---|
+| 是否支持 ctrl/data 并存不同限速 | **支持** | 支持（需两个 channel/QP） | 不支持（只能整 QP 切换） |
+| 运行中是否中断业务 | 无 | 有，需重新握手 | 有短暂 quiesce |
+| 是否依赖驱动特殊能力 | 仅依赖 `H2N_UB_LB` 创建时可用 | 仅依赖 `H2N_UB_LB` 创建时可用 | **额外依赖 RTS 空闲态动态修改** |
+| HIXL 改造量 | 中（flow role + 协议透传 + Connect 分支） | 低-中（复用现有 Disconnect/Connect） | 高（quiesce + 动态更新 API + 两端同步） |
+| 两端一致性 | 创建时各自按 role 配置 | 需两端同时用新配置重建 | 需新增两端同步协议 |
+| 资源占用 | 多 QP/CQ/连接 | 同现有 | 同现有 |
+| 推荐场景 | ctrl/data 长期并存 | 配置切换不频繁、可接受短暂中断 | 驱动明确支持且必须不换 QPN 的场景 |
+
+### 9.6 推荐落地顺序
+
+1. **优先实施方案 A**：把 H2N ctrl FE 与 data FE 拆成独立 channel/QP，创建时设置 `H2N_UB_LB`，彻底避免运行中修改；
+2. 如业务后续提出“同一 channel 动态切换限速”，再评估方案 B（销毁重建）作为通用兜底；
+3. 只有驱动明确承诺 RTS 空闲态动态修改能力，且业务对 QPN 不变/低时延切换有强需求时，才实施方案 C，并补齐 quiesce、两端同步和失败回滚。
+
+---
+
 > 文档结束。
 
