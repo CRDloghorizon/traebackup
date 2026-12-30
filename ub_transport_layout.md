@@ -6,7 +6,7 @@
 
 - 统一入口：`mooncake-transfer-engine/tent/src/transport/ub/`，其下分三个子目录，每个子目录对外暴露一个 Transport：
   - `ub_cpu/` → 通算 unified bus，CPU 侧 URMA 数据面。目录内文件集合与命名与现有 `transport/ub` 完全一致（10 个 `.cpp` + `CMakeLists.txt`，头文件 14 个），只做目录搬迁，内容不在本文范围（见第 3 节）。
-  - `ub_npu/` → `ub_npu_transport`：智算 unified bus，native 边界为 `udk_adaptor`，能力按 `aiv_urma` / `aiv_ubmem` 分子目录，其余功能做整合精简（传输层 + 单一 native 绑定层）。
+  - `ub_npu/` → `ub_npu_transport`：智算 unified bus，native 边界为 `ub_udk_adaptor`，能力按 `aiv_urma` / `aiv_ubmem` 分子目录，其余功能做整合精简（传输层 + 单一 native 绑定层）。
   - `ub_dio/` → `ub_dio_transport`：NPU 直驱 SSD IO。
 - 头文件与源文件同构：`tent/include/tent/transport/ub/{ub_cpu,ub_npu,ub_dio}/`。
 - 新增能力口径：`ub_npu` 提供 **NPU 上 AIV 直驱**——`aiv_urma`（AIV 直驱 URMA 数据面）+ `aiv_ubmem`（AIV 直驱 UB 内存），不依赖 AICPU 引擎与 AICPU 算子包。
@@ -34,7 +34,7 @@ mooncake-transfer-engine/tent/
 │   │   └── device_selection.h       # 设备选择启发式
 │   ├── ub_npu/
 │   │   ├── ub_npu_transport.h       # Transport 实现：装配、握手、提交入口
-│   │   ├── udk_adaptor.h            # 唯一 UDK native 边界
+│   │   ├── ub_udk_adaptor.h         # 唯一 UDK native 边界
 │   │   ├── udk_types.h              # UDK C ABI 类型与错误码
 │   │   ├── ub_npu_workers.h         # 数据通路线程与完成分片
 │   │   ├── ub_npu_endpoint.h        # 通道集生命周期与握手
@@ -54,7 +54,7 @@ mooncake-transfer-engine/tent/
 │   │       └── aiv_ubmem_allocator.h    # 内存分配助手
 │   └── ub_dio/
 │       ├── ub_dio_transport.h       # Transport 实现
-│       ├── udk_dio_adaptor.h        # 唯一 UDK DIO native 边界
+│       ├── ub_nds_adaptor.h         # 唯一 NDS native 边界
 │       ├── udk_dio_types.h          # UDK DIO C ABI 类型
 │       ├── ub_dio_file.h            # 文件句柄与 O_DIRECT 打开
 │       ├── ub_dio_batch.h           # batch 池与状态机
@@ -77,7 +77,7 @@ mooncake-transfer-engine/tent/
 │   ├── ub_npu/
 │   │   ├── CMakeLists.txt               # target: tent_xport_ub_npu + AIV kernel 打包（方式见 6.5）
 │   │   ├── ub_npu_transport.cpp         # 装配、握手、提交入口、遥测汇总
-│   │   ├── udk_adaptor.cpp              # UDK 符号绑定与错误映射
+│   │   ├── ub_udk_adaptor.cpp           # UDK 符号绑定与错误映射
 │   │   ├── ub_npu_workers.cpp           # 包含数据通路线程与完成分片功能
 │   │   ├── ub_npu_endpoint.cpp          # 通道集生命周期与握手驱动
 │   │   ├── ub_npu_endpoint_store.cpp    # 端点缓存与失败隔离
@@ -95,20 +95,20 @@ mooncake-transfer-engine/tent/
 │   └── ub_dio/
 │       ├── CMakeLists.txt           # target: tent_xport_ub_dio
 │       ├── ub_dio_transport.cpp     # 装配、batch 提交、状态与取消
-│       ├── udk_dio_adaptor.cpp      # UDK DIO 符号绑定与错误映射
+│       ├── ub_nds_adaptor.cpp       # NDS 符号绑定与错误映射
 │       ├── ub_dio_file.cpp          # 文件句柄与 O_DIRECT 打开 / 注册
 │       ├── ub_dio_batch.cpp         # batch 池：setUp / submit / status / cancel / destroy
 │       └── ub_dio_buffer.cpp        # device buffer 注册 / 注销与缓存
 └── tests/ub/
     ├── ub_cpu/                      # 现有 ub 测试 + ub_mock/
-    ├── ub_npu/                      # ub_npu 单测 + loopback udk adaptor
-    └── ub_dio/                      # ub_dio 单测 + loopback udk dio adaptor
+    ├── ub_npu/                      # ub_npu 单测 + loopback ub_udk adaptor
+    └── ub_dio/                      # ub_dio 单测 + loopback ub_nds adaptor
 ```
 
 命名约定：
 
-- 目录已表达归属，目录内文件不再重复目录前缀；只有“传输级”文件保留前缀，避免与能力子目录文件混淆（`ub_npu_transport` / `ub_npu_workers` / `ub_npu_endpoint*` / `ub_npu_context`）。
-- native 边界统一叫 `*_adaptor`（`udk_adaptor` / `udk_dio_adaptor`）；`ub_cpu` 沿用 `urma_adapter` 不变。是否统一拼写见第 8 节。
+- 目录已表达归属，目录内文件一般不再重复目录前缀；例外是 native 边界文件带 `ub_` 前缀以体现 UB 侧归属（`ub_udk_adaptor` / `ub_nds_adaptor`），以及“传输级”文件保留前缀避免与能力子目录文件混淆（`ub_npu_transport` / `ub_npu_workers` / `ub_npu_endpoint*` / `ub_npu_context`）。
+- native 边界统一叫 `*_adaptor`（`ub_udk_adaptor` / `ub_nds_adaptor`）；`ub_cpu` 沿用 `urma_adapter` 不变。是否统一拼写见第 8 节。
 - 每个 native 边界配一个 `*_types.h` 存放 C ABI 类型，避免把第三方头文件泄漏到传输层。
 - 每个文件单独占一行；一个文件承担多项职责时，注释写成“包含 A 与 B 功能”。
 
@@ -151,14 +151,14 @@ mooncake-transfer-engine/tent/
 | `topology_attrs.h` | 拓扑设备属性键与编码函数声明 |
 | `device_selection.h` | 设备选择启发式：bonding 设备识别与优先 |
 
-## 4. ub_npu：智算 unified bus（UDK adaptor + 精简整合）
+## 4. ub_npu：智算 unified bus（ub_udk_adaptor + 精简整合）
 
 ### 4.1 精简原则
 
-1. **传输层与 native 绑定一一对应**：只保留 `ub_npu_transport`（装配、握手、提交入口、遥测汇总）与 `udk_adaptor`（唯一 native 边界 + 错误映射）两层。
+1. **传输层与 native 绑定一一对应**：只保留 `ub_npu_transport`（装配、握手、提交入口、遥测汇总）与 `ub_udk_adaptor`（唯一 native 边界 + 错误映射）两层。
 2. **按能力分目录，而不是按过程分文件**：`aiv_urma`（host 侧提交 + device 侧 kernel + 参数 ABI）与 `aiv_ubmem`（内存注册 / 导入 / 分配）各自闭环，传输层只做能力选择。
 3. **合并同层碎片**：完成分片并入 workers；设备发现、边匹配、端点优先级并入 `device_probe`；内存注册下沉到 `aiv_ubmem`。
-4. **不新增抽象**：不为“将来可能”保留空壳；`udk_adaptor` 只暴露数据面需要的能力（能力集见第 8 节）。
+4. **不新增抽象**：不为“将来可能”保留空壳；`ub_udk_adaptor` 只暴露数据面需要的能力（能力集见第 8 节）。
 
 ### 4.2 文件清单与职责注释
 
@@ -168,8 +168,8 @@ mooncake-transfer-engine/tent/
 | --- | --- |
 | `ub_npu_transport.h` | `UbNpuTransport` 与 `UbNpuSubBatch` 声明；`getName()` 返回 `"ub_npu"` |
 | `ub_npu_transport.cpp` | `Transport` 实现：`install`（配置 → adaptor 初始化 → 端点探测 → 按 `NIC_UB_NPU` 建 context → 装配 buffers/endpoints/rails/quota → 发布本地设备 → 注册 bootstrap 回调 → 启动 workers）、`resolveEndpoint` / `onBootstrap` 握手、`submitTransferTasks` 切片与 seal、`getNicLoadStats`、失败路径资源处理 |
-| `udk_adaptor.h` | 抽象 native 边界接口：端点/通道创建销毁、通道状态查询、线程分配、内存注册、on-thread write/read、drain/fence、post / poll；不感知 TENT Request/Slice |
-| `udk_adaptor.cpp` | UDK 符号绑定与句柄实现、AIV 直驱与 host 端点路径选择、token FIFO 完成上报、UDK 错误码到 `Status` 的映射、`createDefaultUdkAdaptor`（Real / Unavailable / loopback mock） |
+| `ub_udk_adaptor.h` | 抽象 native 边界接口：端点/通道创建销毁、通道状态查询、线程分配、内存注册、on-thread write/read、drain/fence、post / poll；不感知 TENT Request/Slice |
+| `ub_udk_adaptor.cpp` | UDK 符号绑定与句柄实现、AIV 直驱与 host 端点路径选择、token FIFO 完成上报、UDK 错误码到 `Status` 的映射、`createDefaultUbUdkAdaptor`（Real / Unavailable / loopback mock） |
 | `udk_types.h` | UDK C ABI 类型与错误码常量，避免第三方头文件扩散到传输层 |
 | `ub_npu_workers.h` | 数据通路线程与完成分片的接口声明（批量入队、post、完成处理、超时、路由） |
 | `ub_npu_workers.cpp` | 包含数据通路线程与完成分片功能：批量入队、drain → post → 完成处理、超时扫描、路由构建与远端 buffer 覆盖校验、按 worker 分片的 outstanding 记账；按能力（`aiv_urma` / `aiv_ubmem`）选择提交通道 |
@@ -196,7 +196,7 @@ AIV 直驱 URMA（`ub_npu/aiv_urma/`）：
 | 文件 | 职责注释 |
 | --- | --- |
 | `aiv_urma_engine.h` | AIV 直驱 URMA 的 host 侧接口：资源准备、提交、完成、fence |
-| `aiv_urma_engine.cpp` | host 侧实现：device / context / stream 生命周期、kernel 参数组装与下发、提交与完成回收、回读 device 状态缓冲中的真实返回码；对外暴露与 `udk_adaptor` 一致的 post / poll / fence 语义 |
+| `aiv_urma_engine.cpp` | host 侧实现：device / context / stream 生命周期、kernel 参数组装与下发、提交与完成回收、回读 device 状态缓冲中的真实返回码；对外暴露与 `ub_udk_adaptor` 一致的 post / poll / fence 语义 |
 | `aiv_urma_kernel.cpp` | AIV device 侧 kernel 入口：weak 声明 UDK on-thread 符号（write / read / drain / fence），结果码写入状态缓冲 |
 | `aiv_urma_params.h` | AIV host/device 共享参数 ABI（thread、channel、src/dst、len、status_addr 等） |
 
@@ -217,8 +217,8 @@ AIV 直驱 UB 内存（`ub_npu/aiv_ubmem/`）：
 | --- | --- |
 | `ub_dio_transport.h` | `UbDioTransport` 与 sub-batch 声明；`getName()` 返回 `"ub_dio"` |
 | `ub_dio_transport.cpp` | `Transport` 实现：install（配置 → adaptor 初始化 → 驱动打开）、`submitTransferTasks` 组 batch 提交、`getTransferStatus` 轮询 batch 状态、取消与取消后批次隔离、内存注册入口、nic load / 状态汇总 |
-| `udk_dio_adaptor.h` | 抽象 native 边界接口：驱动 open/close、文件句柄注册/注销、buffer 注册/注销、batch setUp/submit/status/cancel/destroy |
-| `udk_dio_adaptor.cpp` | UDK DIO 符号绑定与句柄实现、错误码到 `Status` 的映射、`createDefaultUdkDioAdaptor`（Real / Unavailable / loopback mock） |
+| `ub_nds_adaptor.h` | 抽象 native 边界接口：驱动 open/close、文件句柄注册/注销、buffer 注册/注销、batch setUp/submit/status/cancel/destroy |
+| `ub_nds_adaptor.cpp` | NDS 符号绑定与句柄实现、错误码到 `Status` 的映射、`createDefaultUbNdsAdaptor`（Real / Unavailable / loopback mock） |
 | `udk_dio_types.h` | UDK DIO C ABI 类型（句柄、batch 参数、状态码） |
 | `ub_dio_file.h` | 文件上下文接口声明 |
 | `ub_dio_file.cpp` | `O_DIRECT` 打开、native 句柄注册与注销、句柄缓存与复用、失败清理 |
@@ -271,8 +271,8 @@ endif()
 ### 6.4 测试
 
 - `tent/tests/ub/ub_cpu/`：沿用现有 ub 测试与 `ub_mock/loopback_urma_adapter`，命名不变。
-- `tent/tests/ub/ub_npu/`：新增 `loopback_udk_adaptor` mock，覆盖 `device_probe` 纯函数、端点状态机、`aiv_urma` / `aiv_ubmem` 数据路径与端到端 READ/WRITE。
-- `tent/tests/ub/ub_dio/`：新增 `loopback_udk_dio_adaptor` mock，覆盖 batch 状态机、取消隔离与 buffer 注册。
+- `tent/tests/ub/ub_npu/`：新增 `loopback_ub_udk_adaptor` mock，覆盖 `device_probe` 纯函数、端点状态机、`aiv_urma` / `aiv_ubmem` 数据路径与端到端 READ/WRITE。
+- `tent/tests/ub/ub_dio/`：新增 `loopback_ub_nds_adaptor` mock，覆盖 batch 状态机、取消隔离与 buffer 注册。
 - 无硬件路径用 `GTEST_SKIP`，不新增固定时长 sleep。
 
 ### 6.5 AIV kernel 打包与部署（方式待确认）
@@ -285,18 +285,18 @@ endif()
 ## 7. 落地步骤
 
 1. **`ub_cpu`**：把现有 `transport/ub` 整体移动到 `ub/ub_cpu`，文件名与内容不变，跑通现有 ub 测试。
-2. **`ub_npu`**：实现传输层与 `udk_adaptor`，落地 `aiv_urma` 直驱数据路径与 `aiv_ubmem` 内存能力。
-3. **`ub_dio`**：实现 `ub_dio_transport` + `udk_dio_adaptor` + 三个资源文件。
+2. **`ub_npu`**：实现传输层与 `ub_udk_adaptor`，落地 `aiv_urma` 直驱数据路径与 `aiv_ubmem` 内存能力。
+3. **`ub_dio`**：实现 `ub_dio_transport` + `ub_nds_adaptor` + 三个资源文件。
 4. **注册与配置**：改 `transport_loader` / `topology` / `types.h` / `control_plane` / `config`，接入两个新增传输。
 5. **测试与文档**：补齐 `tests/ub/*`，同步 `docs/` 中传输列表与配置项说明。
 
 ## 8. 待确认问题
 
 1. **是否允许第四个目录**：`ub_cpu` 与 `ub_npu` 都需要 quota / rail_monitor / slice 状态机 / endpoint 缓存。若严格保持“三个子目录”，两者各保留一份；若允许 `ub/common/`（或 `tent/src/transport/ub_common/`），可抽出公共层，`ub_npu` 进一步精简为“传输 + adaptor + 能力子目录”。本文按“三个子目录”给出结构，公共层作为可选阶段。
-2. **UDK 能力集与错误码**：`udk_adaptor` 需要 UDK 暴露哪些能力（端点/通道创建与销毁、通道状态查询、线程分配、内存注册、on-thread write/read、drain/fence）以及错误码如何映射到 `Status`；这决定 adaptor 接口与 `udk_types.h` 内容。
+2. **UDK 能力集与错误码**：`ub_udk_adaptor` 需要 UDK 暴露哪些能力（端点/通道创建与销毁、通道状态查询、线程分配、内存注册、on-thread write/read、drain/fence）以及错误码如何映射到 `Status`；这决定 adaptor 接口与 `udk_types.h` 内容。
 3. **AIV 下发与部署**：AIV kernel 是否走 CANN 算子包（`opp/built-in` + `ascend_package_load.ini`，见 6.5），还是设备侧已有固定入口；这决定 `aiv_urma_engine` 是否需要 JSON 加载与打包产物。
 4. **aiv_ubmem 边界**：AIV 直驱 UB 内存是仅做注册/导入，还是包含 device 内存分配与跨进程共享（决定是否保留 `aiv_ubmem_allocator`）；与 `aiv_urma` 的内存注册职责如何划分（是否共用同一 handle）。
-5. **ub_dio native 依赖**：UDK DIO 接口的能力范围（驱动 open、文件句柄注册、buffer 注册、batch 提交/状态/取消）；是否需要与对端交换文件/内存描述（决定是否新增握手 RPC）。
+5. **ub_dio native 依赖**：`ub_nds_adaptor` 依赖的 NDS 接口能力范围（驱动 open、文件句柄注册、buffer 注册、batch 提交/状态/取消）；是否需要与对端交换文件/内存描述（决定是否新增握手 RPC）。
 6. **adaptor / adapter 拼写**：`ub_npu` / `ub_dio` 使用 `*_adaptor`，`ub_cpu` 沿用 `urma_adapter`；是否统一拼写。
 7. **传输注册名**：是否需要把传输名、配置键、拓扑属性键从 `ub` 改为 `ub_cpu`；本文按“文件名与内容不变”处理，只做目录层级变化。
 
@@ -307,7 +307,7 @@ endif()
 | 现有文件 | 新位置 | 处理方式 |
 | --- | --- | --- |
 | `npu_urma_transport.{h,cpp}` | `ub_npu/ub_npu_transport.{h,cpp}` | 改名 + 能力选择改造 |
-| `hcomm_adapter.{h,cpp}` | `ub_npu/udk_adaptor.{h,cpp}` + `udk_types.h` | native 边界替换 |
+| `hcomm_adapter.{h,cpp}` | `ub_npu/ub_udk_adaptor.{h,cpp}` + `udk_types.h` | native 边界替换 |
 | `workers.{h,cpp}`、`completion.{h,cpp}` | `ub_npu/ub_npu_workers.{h,cpp}` | 合并 |
 | `endpoint.{h,cpp}`、`endpoint_store.{h,cpp}`、`context.{h,cpp}` | `ub_npu/ub_npu_endpoint*`、`ub_npu_context` | 改名保留 |
 | `driver_probe.{h,cpp}`、`edge_match.{h,cpp}`、`device_selection.h` | `ub_npu/device_probe.{h,cpp}` | 合并 |
@@ -316,4 +316,4 @@ endif()
 | `quota`、`rail_monitor`、`params.h`、`slice.h`、`topology_attrs` | `ub_npu/` 同名文件 | 保留（配置前缀与属性键改名） |
 | — | `ub_npu/aiv_urma/*`、`ub_npu/aiv_ubmem/aiv_ubmem_allocator.*` | 新增能力 |
 
-规模对照：传输层 `.cpp` 由 15 个收敛为 10 个，新增能力 `aiv_urma`、`aiv_ubmem` 各 2 个文件，整体 14 个 `.cpp` 分布在顶层与 2 个能力子目录；src 目录不再放头文件；native 边界仍只有一个（`udk_adaptor`）。
+规模对照：传输层 `.cpp` 由 15 个收敛为 10 个，新增能力 `aiv_urma`、`aiv_ubmem` 各 2 个文件，整体 14 个 `.cpp` 分布在顶层与 2 个能力子目录；src 目录不再放头文件；native 边界仍只有一个（`ub_udk_adaptor`）。
